@@ -173,6 +173,7 @@ struct HistDay { let code: Int?; let tmax: Double?; let tmin: Double?; let preci
     var onPlaceChange: (() -> Void)?
     var onAddCity: (() -> Void)?
     @Published var hours: Int = 24
+    @Published var contentH: CGFloat = 0
     @Published var lang: String = appLang { didSet { appLang = lang; ud.set(lang, forKey: "lang") } }
     @Published var mode: Int = 0            // 0 = grafico, 1 = radar, 2 = confronto
     @Published var history: [String: HistDay] = [:]
@@ -727,7 +728,7 @@ struct WeatherView: View {
         return (n.0, h > 0 ? L("tra \(h) h \(r) min", "in \(h) h \(r) min") : L("tra \(r) min", "in \(r) min"))
     }
 
-    var body: some View {
+    var content: some View {
         VStack(alignment: .leading, spacing: 8) {
             Menu {
                 ForEach(m.places, id: \.name) { p in
@@ -912,6 +913,20 @@ struct WeatherView: View {
         }
         .padding(16).frame(width: 396)
     }
+
+    // Se il pannello è più alto dello schermo (giorno aperto) diventa scorrevole invece di uscire dallo schermo
+    var body: some View {
+        let maxH = max(300, (NSScreen.main?.visibleFrame.height ?? 800) - 24)
+        ScrollView(.vertical, showsIndicators: true) {
+            content.background(GeometryReader { g in Color.clear.preference(key: ContentHeightKey.self, value: g.size.height) })
+        }
+        .onPreferenceChange(ContentHeightKey.self) { h in DispatchQueue.main.async { if abs(m.contentH - h) > 0.5 { m.contentH = h } } }
+        .frame(width: 396, height: m.contentH > 0 ? min(m.contentH, maxH) : nil)
+    }
+}
+struct ContentHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
 // MARK: - App
@@ -950,6 +965,9 @@ struct WeatherView: View {
         let args = CommandLine.arguments
         if args.contains("--radar") { Model.shared.mode = 1 }
         if args.contains("--compare") { Model.shared.mode = 2 }
+        if let n = args.first(where: { $0.hasPrefix("--expand=") }).flatMap({ Int($0.dropFirst(9)) }) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { let m = Model.shared; if m.days.indices.contains(n) { m.open = m.days[n].id } }
+        }
         if let h = args.first(where: { $0.hasPrefix("--hours=") }).flatMap({ Int($0.dropFirst(8)) }) { Model.shared.hours = h }
         if let z = args.first(where: { $0.hasPrefix("--zoom=") }).flatMap({ Int($0.dropFirst(7)) }) { Model.shared.radarZoom = z }
         if args.contains("--open") { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if let b = self.item.button { self.click(b) } } }
