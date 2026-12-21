@@ -5,6 +5,13 @@ import Charts
 import UserNotifications
 import ServiceManagement
 
+// MARK: - Lingua (italiano / inglese)
+
+var appLang: String = UserDefaults.standard.string(forKey: "lang")
+    ?? ((Locale.preferredLanguages.first ?? "en").hasPrefix("it") ? "it" : "en")
+func L(_ it: String, _ en: String) -> String { appLang == "en" ? en : it }
+var appLocale: Locale { Locale(identifier: appLang == "en" ? "en_US" : "it_IT") }
+
 // MARK: - Modelli
 
 struct Place: Codable, Equatable { var name: String; var lat: Double; var lon: Double }
@@ -35,44 +42,50 @@ func symbol(_ c: Int) -> String {
 }
 func descr(_ c: Int) -> String {
     switch c {
-    case 0: return "Sereno"
-    case 1: return "Prevalentemente sereno"
-    case 2: return "Parzialmente nuvoloso"
-    case 3: return "Coperto"
-    case 45, 48: return "Nebbia"
-    case 51...57: return "Pioggerella"
-    case 61...67: return "Pioggia"
-    case 71...77, 85, 86: return "Neve"
-    case 80...82: return "Rovesci"
-    case 95...99: return "Temporale"
-    default: return "Variabile"
+    case 0: return L("Sereno", "Clear")
+    case 1: return L("Prevalentemente sereno", "Mostly clear")
+    case 2: return L("Parzialmente nuvoloso", "Partly cloudy")
+    case 3: return L("Coperto", "Overcast")
+    case 45, 48: return L("Nebbia", "Fog")
+    case 51...57: return L("Pioggerella", "Drizzle")
+    case 61...67: return L("Pioggia", "Rain")
+    case 71...77, 85, 86: return L("Neve", "Snow")
+    case 80...82: return L("Rovesci", "Showers")
+    case 95...99: return L("Temporale", "Thunderstorm")
+    default: return L("Variabile", "Variable")
     }
 }
 func compass(_ deg: Double) -> String {
-    let n = ["N", "NE", "E", "SE", "S", "SO", "O", "NO"]
+    let n = appLang == "en" ? ["N", "NE", "E", "SE", "S", "SW", "W", "NW"] : ["N", "NE", "E", "SE", "S", "SO", "O", "NO"]
     return n[Int(((deg.truncatingRemainder(dividingBy: 360) + 360) + 22.5) / 45) % 8]
 }
 func comfort(_ t: Double) -> (String, Color) {
     switch t {
-    case ..<0: return ("gelido", .cyan)
-    case ..<8: return ("freddo", .blue)
-    case ..<15: return ("fresco", .teal)
-    case ..<24: return ("mite", .green)
-    case ..<30: return ("caldo", .orange)
-    default: return ("molto caldo", .red)
+    case ..<0: return (L("gelido", "freezing"), .cyan)
+    case ..<8: return (L("freddo", "cold"), .blue)
+    case ..<15: return (L("fresco", "cool"), .teal)
+    case ..<24: return (L("mite", "mild"), .green)
+    case ..<30: return (L("caldo", "warm"), .orange)
+    default: return (L("molto caldo", "hot"), .red)
     }
 }
 func uvInfo(_ v: Double) -> String {
-    switch v { case ..<3: return "basso"; case ..<6: return "moderato"; case ..<8: return "alto"; case ..<11: return "molto alto"; default: return "estremo" }
+    switch v {
+    case ..<3: return L("basso", "low")
+    case ..<6: return L("moderato", "moderate")
+    case ..<8: return L("alto", "high")
+    case ..<11: return L("molto alto", "very high")
+    default: return L("estremo", "extreme")
+    }
 }
 func aqiInfo(_ v: Int) -> (String, Color) {
     switch v {
-    case ..<20: return ("buona", .green)
-    case ..<40: return ("discreta", .mint)
-    case ..<60: return ("moderata", .yellow)
-    case ..<80: return ("scadente", .orange)
-    case ..<100: return ("molto scadente", .red)
-    default: return ("pessima", .purple)
+    case ..<20: return (L("buona", "good"), .green)
+    case ..<40: return (L("discreta", "fair"), .mint)
+    case ..<60: return (L("moderata", "moderate"), .yellow)
+    case ..<80: return (L("scadente", "poor"), .orange)
+    case ..<100: return (L("molto scadente", "very poor"), .red)
+    default: return (L("pessima", "extremely poor"), .purple)
     }
 }
 
@@ -89,16 +102,18 @@ func holidayName(_ id: String) -> String? {
     let p = id.split(separator: "-").compactMap { Int($0) }
     guard p.count == 3 else { return nil }
     let (y, mo, d) = (p[0], p[1], p[2])
-    let fixed: [String: String] = ["1-1": "Capodanno", "1-6": "Epifania", "4-25": "Festa della Liberazione", "5-1": "Festa del Lavoro",
-                                   "6-2": "Festa della Repubblica", "8-15": "Ferragosto", "11-1": "Ognissanti",
-                                   "12-8": "Immacolata Concezione", "12-25": "Natale", "12-26": "Santo Stefano"]
+    let fixed: [String: String] = ["1-1": L("Capodanno", "New Year's Day"), "1-6": L("Epifania", "Epiphany"),
+                                   "4-25": L("Festa della Liberazione", "Liberation Day"), "5-1": L("Festa del Lavoro", "Labour Day"),
+                                   "6-2": L("Festa della Repubblica", "Republic Day"), "8-15": L("Ferragosto", "Assumption Day (Ferragosto)"),
+                                   "11-1": L("Ognissanti", "All Saints' Day"), "12-8": L("Immacolata Concezione", "Immaculate Conception"),
+                                   "12-25": L("Natale", "Christmas Day"), "12-26": L("Santo Stefano", "St. Stephen's Day")]
     if let n = fixed["\(mo)-\(d)"] { return n }
     let (em, ed) = easter(y)
-    if mo == em && d == ed { return "Pasqua" }
+    if mo == em && d == ed { return L("Pasqua", "Easter Sunday") }
     var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
     if let e = cal.date(from: DateComponents(year: y, month: em, day: ed)), let pm = cal.date(byAdding: .day, value: 1, to: e) {
         let c = cal.dateComponents([.month, .day], from: pm)
-        if c.month == mo && c.day == d { return "Lunedì dell'Angelo (Pasquetta)" }
+        if c.month == mo && c.day == d { return L("Lunedì dell'Angelo (Pasquetta)", "Easter Monday") }
     }
     return nil
 }
@@ -158,6 +173,7 @@ struct HistDay { let code: Int?; let tmax: Double?; let tmin: Double?; let preci
     var onPlaceChange: (() -> Void)?
     var onAddCity: (() -> Void)?
     @Published var hours: Int = 24
+    @Published var lang: String = appLang { didSet { appLang = lang; ud.set(lang, forKey: "lang") } }
     @Published var mode: Int = 0            // 0 = grafico, 1 = radar, 2 = confronto
     @Published var history: [String: HistDay] = [:]
     @Published var historyLoading = false
@@ -317,8 +333,8 @@ struct HistDay { let code: Int?; let tmax: Double?; let tmin: Double?; let preci
                 if attempt == 0 { try? await Task.sleep(nanoseconds: 3_000_000_000) }   // secondo tentativo
             }
         }
-        lastError = (failure as? URLError).map { "rete \($0.code.rawValue)" } ?? "dati non leggibili"
-        if current != nil || loadCache() { offline = true } else { self.error = "Dati non disponibili" }
+        lastError = (failure as? URLError).map { "\(L("rete", "network")) \($0.code.rawValue)" } ?? L("dati non leggibili", "unreadable data")
+        if current != nil || loadCache() { offline = true } else { self.error = L("Dati non disponibili", "Data unavailable") }
     }
 
     private func loadCache() -> Bool {
@@ -352,12 +368,12 @@ struct HistDay { let code: Int?; let tmax: Double?; let tmin: Double?; let preci
         let hw = try arr(h, "wind_speed_10m"), hh = try arr(h, "relative_humidity_2m")
         let hprec = try arr(h, "precipitation"), hsoil = try arr(h, "soil_temperature_0cm")
 
-        let wdF = DateFormatter(); wdF.locale = Locale(identifier: "it_IT"); wdF.timeZone = zone; wdF.dateFormat = "EEE"
-        let dnF = DateFormatter(); dnF.locale = Locale(identifier: "it_IT"); dnF.timeZone = zone; dnF.dateFormat = "d"
+        let wdF = DateFormatter(); wdF.locale = appLocale; wdF.timeZone = zone; wdF.dateFormat = "EEE"
+        let dnF = DateFormatter(); dnF.locale = appLocale; dnF.timeZone = zone; dnF.dateFormat = "d"
         let dF = DateFormatter(); dF.locale = Locale(identifier: "en_US_POSIX"); dF.timeZone = zone; dF.dateFormat = "yyyy-MM-dd"
         let hF = DateFormatter(); hF.locale = Locale(identifier: "en_US_POSIX"); hF.timeZone = zone; hF.dateFormat = "yyyy-MM-dd'T'HH:mm"
 
-        let names = [("Notte", "0-6"), ("Mattina", "6-12"), ("Pomeriggio", "12-18"), ("Sera", "18-24")]
+        let names = [(L("Notte", "Night"), "0-6"), (L("Mattina", "Morning"), "6-12"), (L("Pomeriggio", "Afternoon"), "12-18"), (L("Sera", "Evening"), "18-24")]
         let nightHours = Array(0..<9) + Array(21..<24)
         var out: [Day] = []
         for i in t.indices {
@@ -411,7 +427,7 @@ struct HourlyChart: View {
     // Stesso intervallo sull'asse X per i due grafici, così le linee di mezzanotte coincidono
     var dom: ClosedRange<Date> { (pts.first?.date ?? Date())...((pts.last?.date ?? Date()).addingTimeInterval(3600)) }
     func dayName(_ d: Date) -> String {
-        let f = DateFormatter(); f.locale = Locale(identifier: "it_IT"); f.timeZone = m.tz; f.dateFormat = "EEE d"
+        let f = DateFormatter(); f.locale = appLocale; f.timeZone = m.tz; f.dateFormat = "EEE d"
         return f.string(from: d).capitalized
     }
 
@@ -419,7 +435,7 @@ struct HourlyChart: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
                 Picker("", selection: Binding(get: { m.hours }, set: { m.hours = $0; m.onExpand?() })) {
-                    Text("24 ore").tag(24); Text("48 ore").tag(48); Text("72 ore").tag(72)
+                    Text(L("24 ore", "24 h")).tag(24); Text(L("48 ore", "48 h")).tag(48); Text(L("72 ore", "72 h")).tag(72)
                 }.pickerStyle(.segmented).labelsHidden().frame(width: 200)
                 Spacer()
                 if let lo = pts.map(\.temp).min(), let hi = pts.map(\.temp).max() {
@@ -477,7 +493,7 @@ struct HourlyChart: View {
                 }
             }
             .frame(height: 26)
-            Text("Pioggia %").font(.system(size: 9)).foregroundStyle(.tertiary)
+            Text(L("Pioggia %", "Rain %")).font(.system(size: 9)).foregroundStyle(.tertiary)
         }
     }
 }
@@ -540,7 +556,7 @@ struct RadarView: View {
             ZStack {
                 if m.radarFrames.isEmpty {
                     RoundedRectangle(cornerRadius: 8).fill(.quaternary)
-                    Text(m.radarFailed ? "Radar non disponibile" : "Carico il radar…").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(m.radarFailed ? L("Radar non disponibile", "Radar unavailable") : L("Carico il radar…", "Loading radar…")).font(.system(size: 11)).foregroundStyle(.secondary)
                 } else {
                     TimelineView(.periodic(from: .now, by: 0.7)) { ctx in
                         let n = m.radarFrames.count
@@ -551,7 +567,7 @@ struct RadarView: View {
                             Circle().fill(.white).frame(width: 7, height: 7).overlay(Circle().stroke(.black.opacity(0.6), lineWidth: 1.5))
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                             let mins = max(0, Int(ctx.date.timeIntervalSince(f.time) / 60))
-                            Text(mins < 5 ? "ora" : "\(mins) min fa")
+                            Text(mins < 5 ? L("ora", "now") : L("\(mins) min fa", "\(mins) min ago"))
                                 .font(.system(size: 10, weight: .semibold).monospacedDigit())
                                 .padding(.horizontal, 6).padding(.vertical, 2)
                                 .background(.black.opacity(0.55), in: Capsule()).foregroundStyle(.white).padding(6)
@@ -575,7 +591,7 @@ struct RadarView: View {
             .overlay(alignment: .topTrailing) {
                 if m.radarLoading && !m.radarFrames.isEmpty { ProgressView().controlSize(.small).padding(10) }
             }
-            Text("Radar pioggia, ultime 2 ore · © RainViewer · © Esri, HERE, Garmin, OpenStreetMap").font(.system(size: 8)).foregroundStyle(.tertiary)
+            Text(L("Radar pioggia, ultime 2 ore", "Rain radar, last 2 hours") + " · © RainViewer · © Esri, HERE, Garmin, OpenStreetMap").font(.system(size: 8)).foregroundStyle(.tertiary)
         }
     }
 }
@@ -600,19 +616,19 @@ struct CompareView: View {
                 }
             } label: {
                 HStack(spacing: 4) {
-                    Text("Confronto: \(d.wd) \(d.dn)").font(.system(size: 12, weight: .semibold))
+                    Text("\(L("Confronto", "Compare")): \(d.wd) \(d.dn)").font(.system(size: 12, weight: .semibold))
                     Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
                 }
             }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
 
             if m.history.isEmpty {
-                Text(m.historyFailed ? "Storico non disponibile" : "Carico lo storico…").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(m.historyFailed ? L("Storico non disponibile", "History unavailable") : L("Carico lo storico…", "Loading history…")).font(.system(size: 11)).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 120)
             } else {
                 Grid(alignment: .trailing, horizontalSpacing: 4, verticalSpacing: 7) {
                     GridRow {
                         Text("").gridColumnAlignment(.leading)
-                        Text("Prev.").foregroundStyle(.orange)
+                        Text(L("Prev.", "Fcst")).foregroundStyle(.orange)
                         ForEach(years, id: \.0) { Text($0.0) }
                     }.font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
                     GridRow {
@@ -624,8 +640,8 @@ struct CompareView: View {
                     }.font(.system(size: 15))
                     row("Max °C", d.tmax, years.map { $0.1?.tmax }, "%.0f")
                     row("Min °C", d.tmin, years.map { $0.1?.tmin }, "%.0f")
-                    row("Pioggia mm", d.precip, years.map { $0.1?.precip }, "%.1f")
-                    row("Vento km/h", d.wind, years.map { $0.1?.wind }, "%.0f")
+                    row(L("Pioggia mm", "Rain mm"), d.precip, years.map { $0.1?.precip }, "%.1f")
+                    row(L("Vento km/h", "Wind km/h"), d.wind, years.map { $0.1?.wind }, "%.0f")
                 }.font(.system(size: 12).monospacedDigit())
 
                 // Sintesi rispetto alla media degli anni disponibili
@@ -634,10 +650,10 @@ struct CompareView: View {
                     let a = d.tmax - dMax.reduce(0, +) / Double(dMax.count)
                     let b = d.tmin - dMin.reduce(0, +) / Double(dMin.count)
                     let mean = (a + b) / 2
-                    let (txt, col): (String, Color) = mean >= 1.5 ? ("Più caldo del solito", .orange) : (mean <= -1.5 ? ("Più freddo del solito", .cyan) : ("In linea con gli ultimi anni", .secondary))
+                    let (txt, col): (String, Color) = mean >= 1.5 ? (L("Più caldo del solito", "Warmer than usual"), .orange) : (mean <= -1.5 ? (L("Più freddo del solito", "Colder than usual"), .cyan) : (L("In linea con gli ultimi anni", "In line with recent years"), .secondary))
                     HStack(spacing: 6) {
                         Text(txt).fontWeight(.semibold).foregroundStyle(col)
-                        Text("max \(sign(a, "%.1f"))° · min \(sign(b, "%.1f"))° vs media \(avail.count) anni").foregroundStyle(.secondary)
+                        Text("max \(sign(a, "%.1f"))° · min \(sign(b, "%.1f"))° \(L("vs media", "vs avg of")) \(avail.count) \(L("anni", "years"))").foregroundStyle(.secondary)
                     }.font(.system(size: 10.5))
                 }
             }
@@ -684,7 +700,7 @@ struct WeatherView: View {
         let now = Date()
         guard let p = m.hourly.first(where: { $0.date > now && symbol($0.code) != symbol(cur) }) else { return nil }
         let h = Int((p.date.timeIntervalSince(now) / 3600).rounded())
-        let label = h <= 0 ? "a breve" : (h < 48 ? "tra \(h) h" : "tra \(h / 24) giorni")
+        let label = h <= 0 ? L("a breve", "soon") : (h < 48 ? L("tra \(h) h", "in \(h) h") : L("tra \(h / 24) giorni", "in \(h / 24) days"))
         return (p.code, label)
     }
 
@@ -700,7 +716,7 @@ struct WeatherView: View {
         guard let n = ev.filter({ $0.1 > now }).min(by: { $0.1 < $1.1 }) else { return nil }
         let mins = max(1, Int(n.1.timeIntervalSince(now) / 60))
         let h = mins / 60, r = mins % 60
-        return (n.0, h > 0 ? "tra \(h) h \(r) min" : "tra \(r) min")
+        return (n.0, h > 0 ? L("tra \(h) h \(r) min", "in \(h) h \(r) min") : L("tra \(r) min", "in \(r) min"))
     }
 
     var body: some View {
@@ -710,7 +726,7 @@ struct WeatherView: View {
                     Button(p == m.place ? "✓ \(p.name)" : p.name) { m.onExpand?(); m.setPlace(p); m.onPlaceChange?() }
                 }
                 Divider()
-                Button("Aggiungi città…") { m.onAddCity?() }
+                Button(L("Aggiungi città…", "Add city…")) { m.onAddCity?() }
             } label: {
                 HStack(spacing: 4) {
                     Text(m.place.name).font(.system(size: 13, weight: .semibold))
@@ -724,17 +740,17 @@ struct WeatherView: View {
                         Text("\(Int(c.temp.rounded()))°").font(.system(size: 52, weight: .light))
                         Text(descr(c.code)).font(.system(size: 13, weight: .medium))
                         HStack(spacing: 5) {
-                            Text("Percepita \(Int(c.feels.rounded()))°").foregroundStyle(.secondary)
+                            Text("\(L("Percepita", "Feels like")) \(Int(c.feels.rounded()))°").foregroundStyle(.secondary)
                             Text(comfort(c.feels).0).fontWeight(.semibold).foregroundStyle(comfort(c.feels).1)
                                 .padding(.horizontal, 6).padding(.vertical, 1)
                                 .background(comfort(c.feels).1.opacity(0.18), in: Capsule())
-                            Text("· Umidità \(c.hum)%").foregroundStyle(.secondary)
+                            Text("· \(L("Umidità", "Humidity")) \(c.hum)%").foregroundStyle(.secondary)
                         }.font(.system(size: 11))
                         HStack(spacing: 4) {
-                            Text("Vento \(Int(c.wind.rounded())) km/h").foregroundStyle(.secondary)
+                            Text("\(L("Vento", "Wind")) \(Int(c.wind.rounded())) km/h").foregroundStyle(.secondary)
                             Image(systemName: "arrow.up").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
                                 .rotationEffect(.degrees(c.dir + 180))
-                            Text("da \(compass(c.dir)) · raffiche \(Int(c.gust.rounded())) km/h").foregroundStyle(.secondary)
+                            Text("\(L("da", "from")) \(compass(c.dir)) · \(L("raffiche", "gusts")) \(Int(c.gust.rounded())) km/h").foregroundStyle(.secondary)
                         }.font(.system(size: 11))
                     }
                     Spacer()
@@ -756,11 +772,11 @@ struct WeatherView: View {
                     let nx = nextSun()
                     HStack(spacing: 6) {
                         Image(systemName: "sunrise.fill").symbolRenderingMode(.multicolor)
-                        Text("Alba \(t.1.sunrise)")
+                        Text("\(L("Alba", "Sunrise")) \(t.1.sunrise)")
                         if let nx, nx.sunrise { Text(nx.label).fontWeight(.semibold).foregroundStyle(.orange) }
                         Spacer().frame(width: 10)
                         Image(systemName: "sunset.fill").symbolRenderingMode(.multicolor)
-                        Text("Tramonto \(t.1.sunset)")
+                        Text("\(L("Tramonto", "Sunset")) \(t.1.sunset)")
                         if let nx, !nx.sunrise { Text(nx.label).fontWeight(.semibold).foregroundStyle(.orange) }
                     }.font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
                 }
@@ -772,7 +788,7 @@ struct WeatherView: View {
                     if let a = m.aqi {
                         Spacer().frame(width: 12)
                         Image(systemName: "leaf.fill").foregroundStyle(aqiInfo(a).1)
-                        Text("Aria \(aqiInfo(a).0)")
+                        Text("\(L("Aria", "Air")) \(aqiInfo(a).0)")
                         if let p = m.pm25 { Text("· PM2.5 \(Int(p.rounded()))").foregroundStyle(.tertiary) }
                     }
                 }.font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
@@ -783,7 +799,7 @@ struct WeatherView: View {
                     m.mode = v; m.onExpand?()
                     if v == 1 { Task { await m.loadRadar() } }
                     if v == 2 { Task { await m.loadHistory() } }
-                })) { Text("Grafico").tag(0); Text("Radar").tag(1); Text("Confronto").tag(2) }
+                })) { Text(L("Grafico", "Chart")).tag(0); Text("Radar").tag(1); Text(L("Confronto", "Compare")).tag(2) }
                     .pickerStyle(.segmented).labelsHidden().frame(width: 270)
                 Spacer().frame(height: 2)
                 if m.mode == 1 { RadarView() }
@@ -798,7 +814,7 @@ struct WeatherView: View {
                     Image(systemName: "drop.fill").foregroundStyle(.blue).frame(width: 40, alignment: .leading)
                     Image(systemName: "wind").foregroundStyle(.secondary).frame(width: 36, alignment: .leading)
                     Image(systemName: "humidity.fill").foregroundStyle(.cyan).frame(width: 40, alignment: .leading)
-                    Text("Gelo").font(.system(size: 9)).frame(width: 30, alignment: .leading)
+                    Text(L("Gelo", "Frost")).font(.system(size: 9)).frame(width: 30, alignment: .leading)
                     Image(systemName: "thermometer.medium").frame(maxWidth: .infinity)
                     Text("Min").frame(width: 30, alignment: .trailing)
                     Text("Max").frame(width: 30, alignment: .trailing)
@@ -845,12 +861,12 @@ struct WeatherView: View {
                                     Text("UV \(Int(d.uv.rounded()))")
                                 }.font(.system(size: 13, weight: .medium).monospacedDigit())
                                 if let w = isoWeek(d.id) {
-                                    Label("Settimana \(w)", systemImage: "calendar").font(.system(size: 11)).foregroundStyle(.secondary)
+                                    Label("\(L("Settimana", "Week")) \(w)", systemImage: "calendar").font(.system(size: 11)).foregroundStyle(.secondary)
                                 }
                                 if let h = holidayName(d.id) {
                                     Label(h, systemImage: "star.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(holidayBlue)
                                 }
-                                Text("Vento da \(compass(d.dir)) · raffiche fino a \(Int(d.gust.rounded())) km/h")
+                                Text(L("Vento da \(compass(d.dir)) · raffiche fino a \(Int(d.gust.rounded())) km/h", "Wind from \(compass(d.dir)) · gusts up to \(Int(d.gust.rounded())) km/h"))
                                     .font(.system(size: 11)).foregroundStyle(.secondary).padding(.bottom, 4)
                                 ForEach(Array(d.slots.enumerated()), id: \.element.id) { (k, sl) in
                                     HStack(spacing: 2) {
@@ -874,16 +890,16 @@ struct WeatherView: View {
                         }
                     }
                 }
-                Text("Gelo: minima ≤ 0° · arancione = rischio ghiaccio · frecce = massima vs prima · date in blu = festività")
+                Text(L("Gelo: minima ≤ 0° · arancione = rischio ghiaccio · frecce = massima vs prima · date in blu = festività", "Frost: low ≤ 0° · orange = ice risk · arrows = high vs previous day · blue dates = Italian holidays"))
                     .font(.system(size: 9)).foregroundStyle(.tertiary)
             } else {
-                Text(m.error ?? "Caricamento…").foregroundStyle(.secondary)
+                Text(m.error ?? L("Caricamento…", "Loading…")).foregroundStyle(.secondary)
             }
             if m.offline, let u = m.updated {
-                Label("Offline · dati delle \(u.formatted(date: .omitted, time: .shortened))\(m.lastError.map { " (\($0))" } ?? "")", systemImage: "wifi.slash")
+                Label("Offline · \(L("dati delle", "data from")) \(u.formatted(date: .omitted, time: .shortened))\(m.lastError.map { " (\($0))" } ?? "")", systemImage: "wifi.slash")
                     .font(.system(size: 10)).foregroundStyle(.orange)
             } else if let u = m.updated {
-                Text("Aggiornato \(u.formatted(date: .omitted, time: .shortened))").font(.system(size: 9)).foregroundStyle(.tertiary)
+                Text("\(L("Aggiornato", "Updated")) \(u.formatted(date: .omitted, time: .shortened))").font(.system(size: 9)).foregroundStyle(.tertiary)
             }
         }
         .padding(16).frame(width: 396)
@@ -901,7 +917,7 @@ struct WeatherView: View {
     func applicationDidFinishLaunching(_ n: Notification) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let b = item.button {
-            b.image = NSImage(systemSymbolName: "cloud.sun.fill", accessibilityDescription: "Meteo")
+            b.image = NSImage(systemSymbolName: "cloud.sun.fill", accessibilityDescription: L("Meteo", "Weather"))
             b.imagePosition = .imageLeading
             b.title = " "
             b.target = self; b.action = #selector(click(_:))
@@ -925,6 +941,7 @@ struct WeatherView: View {
         // Opzioni di prova da riga di comando: --radar --zoom=5 --open
         let args = CommandLine.arguments
         if args.contains("--radar") { Model.shared.mode = 1 }
+        if args.contains("--compare") { Model.shared.mode = 2 }
         if let h = args.first(where: { $0.hasPrefix("--hours=") }).flatMap({ Int($0.dropFirst(8)) }) { Model.shared.hours = h }
         if let z = args.first(where: { $0.hasPrefix("--zoom=") }).flatMap({ Int($0.dropFirst(7)) }) { Model.shared.radarZoom = z }
         if args.contains("--open") { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if let b = self.item.button { self.click(b) } } }
@@ -948,14 +965,14 @@ struct WeatherView: View {
     func updateStatus() {
         let m = Model.shared
         guard let b = item.button, let c = m.current else { return }
-        b.image = NSImage(systemSymbolName: symbol(c.code), accessibilityDescription: "Meteo")
+        b.image = NSImage(systemSymbolName: symbol(c.code), accessibilityDescription: L("Meteo", "Weather"))
         let t = Int(c.temp.rounded())
         let color: NSColor = t <= 0 ? .systemCyan : (t >= 30 ? .systemOrange : .labelColor)
         let s = NSMutableAttributedString(string: " \(t)°", attributes: [.foregroundColor: color, .font: NSFont.menuBarFont(ofSize: 0)])
         let alert = c.code >= 95 || m.days.prefix(2).contains { $0.ice == 2 }
         if alert { s.append(NSAttributedString(string: " ●", attributes: [.foregroundColor: NSColor.systemRed, .font: NSFont.menuBarFont(ofSize: 0)])) }
         b.attributedTitle = s
-        b.toolTip = alert ? "Allerta: temporale o rischio ghiaccio" : m.place.name
+        b.toolTip = alert ? L("Allerta: temporale o rischio ghiaccio", "Alert: thunderstorm or ice risk") : m.place.name
     }
 
     // Dopo le 19 (ora della città) avvisa una volta al giorno se domani c'è qualcosa di rilevante
@@ -968,16 +985,16 @@ struct WeatherView: View {
         guard ud.string(forKey: "lastNotice") != key else { return }
         let t = m.days[1], today = m.days[0]
         var parts: [String] = []
-        if t.ice == 2 { parts.append("rischio ghiaccio (min \(Int(t.tmin.rounded()))°)") }
-        else if t.ice == 1 { parts.append("gelo (min \(Int(t.tmin.rounded()))°)") }
-        if t.rain >= 60 { parts.append("pioggia \(t.rain)%") }
-        if t.wind >= 35 { parts.append("vento \(Int(t.wind.rounded())) km/h") }
-        if t.code >= 95 { parts.append("temporale") }
+        if t.ice == 2 { parts.append(L("rischio ghiaccio (min \(Int(t.tmin.rounded()))°)", "ice risk (low \(Int(t.tmin.rounded()))°)")) }
+        else if t.ice == 1 { parts.append(L("gelo (min \(Int(t.tmin.rounded()))°)", "frost (low \(Int(t.tmin.rounded()))°)")) }
+        if t.rain >= 60 { parts.append(L("pioggia \(t.rain)%", "rain \(t.rain)%")) }
+        if t.wind >= 35 { parts.append(L("vento \(Int(t.wind.rounded())) km/h", "wind \(Int(t.wind.rounded())) km/h")) }
+        if t.code >= 95 { parts.append(L("temporale", "thunderstorm")) }
         let dt = t.tmax - today.tmax
-        if abs(dt) >= 6 { parts.append("massima \(Int(t.tmax.rounded()))° (\(dt > 0 ? "in rialzo" : "in calo"))") }
+        if abs(dt) >= 6 { parts.append(L("massima \(Int(t.tmax.rounded()))° (\(dt > 0 ? "in rialzo" : "in calo"))", "high \(Int(t.tmax.rounded()))° (\(dt > 0 ? "warmer" : "cooler"))")) }
         guard !parts.isEmpty else { return }
         let content = UNMutableNotificationContent()
-        content.title = "Domani a \(m.place.name)"
+        content.title = L("Domani a \(m.place.name)", "Tomorrow in \(m.place.name)")
         content.body = parts.joined(separator: " · ")
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "sera-\(key)", content: content, trigger: nil))
         ud.set(key, forKey: "lastNotice")
@@ -988,7 +1005,7 @@ struct WeatherView: View {
         func add(_ title: String, _ sel: Selector, key: String = "") -> NSMenuItem {
             let i = NSMenuItem(title: title, action: sel, keyEquivalent: key); i.target = self; m.addItem(i); return i
         }
-        _ = add("Aggiorna", #selector(doRefresh))
+        _ = add(L("Aggiorna", "Refresh"), #selector(doRefresh))
         let sub = NSMenu()
         for p in Model.shared.places {
             let i = NSMenuItem(title: p.name, action: #selector(pickPlace(_:)), keyEquivalent: "")
@@ -997,14 +1014,20 @@ struct WeatherView: View {
             sub.addItem(i)
         }
         sub.addItem(.separator())
-        let c = NSMenuItem(title: "Aggiungi città…", action: #selector(changeCity), keyEquivalent: ""); c.target = self; sub.addItem(c)
-        let loc = NSMenuItem(title: "Località", action: nil, keyEquivalent: ""); loc.submenu = sub; m.addItem(loc)
-        let login = add("Avvia al login", #selector(toggleLogin))
+        let c = NSMenuItem(title: L("Aggiungi città…", "Add city…"), action: #selector(changeCity), keyEquivalent: ""); c.target = self; sub.addItem(c)
+        let loc = NSMenuItem(title: L("Località", "Locations"), action: nil, keyEquivalent: ""); loc.submenu = sub; m.addItem(loc)
+        let login = add(L("Avvia al login", "Launch at login"), #selector(toggleLogin))
         let st = SMAppService.mainApp.status
         login.state = st == .enabled ? .on : .off
-        if st == .requiresApproval { login.title = "Avvia al login (da approvare)" }
+        if st == .requiresApproval { login.title = L("Avvia al login (da approvare)", "Launch at login (needs approval)") }
+        let lg = NSMenu()
+        for (code, name) in [("it", "Italiano"), ("en", "English")] {
+            let i = NSMenuItem(title: name, action: #selector(pickLang(_:)), keyEquivalent: ""); i.target = self; i.representedObject = code
+            i.state = appLang == code ? .on : .off; lg.addItem(i)
+        }
+        let lgi = NSMenuItem(title: L("Lingua", "Language"), action: nil, keyEquivalent: ""); lgi.submenu = lg; m.addItem(lgi)
         m.addItem(.separator())
-        _ = add("Esci", #selector(quit), key: "q")
+        _ = add(L("Esci", "Quit"), #selector(quit), key: "q")
         return m
     }
 
@@ -1029,15 +1052,21 @@ struct WeatherView: View {
         Model.shared.setPlace(p); updateStatus(); refresh()
     }
 
+    @objc func pickLang(_ s: NSMenuItem) {
+        guard let c = s.representedObject as? String, c != appLang else { return }
+        Model.shared.lang = c
+        Task { @MainActor in await Model.shared.load(); updateStatus() }
+    }
+
     @objc func changeCity() {
         pop.performClose(nil)
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
-        alert.messageText = "Aggiungi città"
-        alert.informativeText = "Scrivi il nome della città (es. Milano, Roma, Lugano)."
+        alert.messageText = L("Aggiungi città", "Add city")
+        alert.informativeText = L("Scrivi il nome della città (es. Milano, Roma, Lugano).", "Type the city name (e.g. Milan, Rome, London).")
         let f = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
         alert.accessoryView = f
-        alert.addButton(withTitle: "Aggiungi"); alert.addButton(withTitle: "Annulla")
+        alert.addButton(withTitle: L("Aggiungi", "Add")); alert.addButton(withTitle: L("Annulla", "Cancel"))
         alert.window.initialFirstResponder = f
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         let q = f.stringValue.trimmingCharacters(in: .whitespaces)
@@ -1050,7 +1079,7 @@ struct WeatherView: View {
                let name = r["name"] as? String, let lat = r["latitude"] as? Double, let lon = r["longitude"] as? Double {
                 Model.shared.setPlace(Place(name: name, lat: lat, lon: lon)); updateStatus(); refresh()
             } else {
-                let e = NSAlert(); e.messageText = "Città non trovata"; e.informativeText = "Prova con un altro nome."; e.runModal()
+                let e = NSAlert(); e.messageText = L("Città non trovata", "City not found"); e.informativeText = L("Prova con un altro nome.", "Try another name."); e.runModal()
             }
         }
     }
@@ -1062,14 +1091,14 @@ struct WeatherView: View {
             if svc.status == .enabled { try svc.unregister(); return }
             try svc.register()
         } catch {
-            let e = NSAlert(); e.messageText = "Impossibile attivare l'avvio al login"
-            e.informativeText = error.localizedDescription + "\n\nProva a spostare MeteoRocicando.app nella cartella Applicazioni e riattivare l'opzione."
+            let e = NSAlert(); e.messageText = L("Impossibile attivare l'avvio al login", "Could not enable launch at login")
+            e.informativeText = error.localizedDescription + L("\n\nProva a spostare MeteoRocicando.app nella cartella Applicazioni e riattivare l'opzione.", "\n\nTry moving MeteoRocicando.app to the Applications folder and enabling the option again.")
             e.runModal(); return
         }
         if svc.status == .requiresApproval {
-            let e = NSAlert(); e.messageText = "Serve la tua approvazione"
-            e.informativeText = "Abilita MeteoRocicando in Impostazioni di Sistema → Generali → Elementi login."
-            e.addButton(withTitle: "Apri Impostazioni"); e.addButton(withTitle: "Annulla")
+            let e = NSAlert(); e.messageText = L("Serve la tua approvazione", "Your approval is needed")
+            e.informativeText = L("Abilita MeteoRocicando in Impostazioni di Sistema → Generali → Elementi login.", "Enable MeteoRocicando in System Settings → General → Login Items.")
+            e.addButton(withTitle: L("Apri Impostazioni", "Open Settings")); e.addButton(withTitle: L("Annulla", "Cancel"))
             if e.runModal() == .alertFirstButtonReturn { SMAppService.openSystemSettingsLoginItems() }
         }
     }

@@ -1,5 +1,7 @@
 # MeteoRocicando
 
+🇬🇧 [Read in English](README.en.md)
+
 Un piccolo meteo per la **barra dei menu di macOS**, scritto in SwiftUI in un solo file.
 Clic sull'icona: si apre un pannello con previsioni, radar e confronto storico, e si richiude da solo dopo 10 secondi (a meno che tu non interagisca).
 
@@ -15,6 +17,7 @@ Pensato per Busto Arsizio, ma puoi aggiungere altre città dal menu.
 - **Notifica serale:** dopo le 19, una volta al giorno, se domani c'è gelo, pioggia forte, vento forte, temporale o un grosso sbalzo di temperatura.
 - **Offline:** senza rete mostra l'ultimo dato salvato.
 - **Avvio al login:** clic destro → "Avvia al login".
+- **Lingua:** italiano o inglese. Parte nella lingua del sistema; si cambia con clic destro sull'icona → Lingua.
 
 ## Requisiti
 
@@ -38,7 +41,7 @@ L'app è firmata solo in modo provvisorio (ad hoc): se la scarichi già compilat
 MeteoRocicando.app/Contents/MacOS/MeteoRocicando --open --radar --zoom=7 --hours=48
 ```
 
-`--open` apre il pannello da solo, `--radar` parte dalla scheda Radar, `--zoom=N` (4–9) e `--hours=N` (24, 48, 72) scelgono zoom e intervallo.
+`--open` apre il pannello da solo, `--radar` e `--compare` partono dalla scheda Radar o Confronto, `--zoom=N` (4–9) e `--hours=N` (24, 48, 72) scelgono zoom e intervallo.
 
 ## Fonti dei dati
 

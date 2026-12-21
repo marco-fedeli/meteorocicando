@@ -1,0 +1,55 @@
+# MeteoRocicando
+
+🇮🇹 [Leggi in italiano](README.md)
+
+A small weather app for the **macOS menu bar**, written in SwiftUI in a single file.
+Click the icon: a panel shows forecasts, radar and a historical comparison, and closes by itself after 10 seconds (unless you interact with it).
+
+Built for Busto Arsizio (Italy), but you can add any other city from the menu. The interface is available in **English and Italian**: it starts in your system language and you can switch it with a right-click on the icon → Language.
+
+## What it does
+
+- **Menu bar:** icon and current temperature. Cyan below freezing, orange from 30°; a red dot when there is a thunderstorm or an ice risk.
+- **Now:** conditions, feels-like temperature with a comfort label, wind with direction and gusts, humidity, UV, air quality (EAQI, PM2.5), sunrise and sunset with a countdown, the next change in the weather.
+- **10-day forecast:** rain, wind with direction, humidity, frost (low ≤ 0°) and ice risk (ground ≤ 0.5° with high humidity or rain), min–max bar, trend arrows, Italian public holidays in blue. Click a day for a 6-hour breakdown and the week number.
+- **Three tabs:** *Chart* (24/48/72 hours, temperature and rain with day boundaries), *Radar* (rain over the last 2 hours, zoom from ~600 to ~80 km) and *Compare* (the forecast against the same day in the previous 5 years).
+- **Multiple cities:** drop-down at the top of the panel, or right-click the icon → Locations.
+- **Evening notification:** after 7 pm, once a day, if tomorrow brings frost, heavy rain, strong wind, a thunderstorm or a big temperature swing.
+- **Offline:** without a network it shows the last saved data.
+- **Launch at login:** right-click → "Launch at login".
+
+## Requirements
+
+- macOS 13 or later
+- Command Line Tools (`xcode-select --install`). Xcode is not needed.
+
+## Build
+
+```bash
+git clone <this repository>
+cd meteorocicando
+./build.sh
+```
+
+This creates `MeteoRocicando.app`. To use launch at login, copy it to `/Applications` (macOS may refuse to register it from other folders).
+The app is only ad-hoc signed: if you download a prebuilt copy you will have to allow it in System Settings → Privacy & Security.
+
+## Command-line options (for testing)
+
+```bash
+MeteoRocicando.app/Contents/MacOS/MeteoRocicando --open --radar --zoom=7 --hours=48
+```
+
+`--open` opens the panel by itself, `--radar` and `--compare` start on the Radar or Compare tab, `--zoom=N` (4–9) and `--hours=N` (24, 48, 72) set the zoom and the time range.
+
+## Data sources
+
+- **[Open-Meteo](https://open-meteo.com/)**: forecasts, air quality, history and geocoding. Free for non-commercial use, data under CC BY 4.0.
+- **[RainViewer](https://www.rainviewer.com/)**: rain radar tiles.
+- **Esri** (World Dark Gray Base and Reference): radar background map. © Esri, HERE, Garmin, OpenStreetMap contributors. Check Esri's terms of use before redistributing the app or using it commercially.
+
+Network requests contain the coordinates of the selected city (and its name, for search). Nothing else is sent.
+
+## License
+
+[MIT](LICENSE)
