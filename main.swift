@@ -473,6 +473,20 @@ struct HourlyChart: View {
         guard let lo = t.min(), let hi = t.max() else { return nil }
         return (((min(lo, 32) - 3) / 5).rounded(.down) * 5)...(((hi + 3) / 5).rounded(.up) * 5)
     }
+    /// La curva e il riempimento diventano azzurri sotto 1 °C (soglia di rischio gelo); sopra restano arancioni.
+    func gradStops(area: Bool) -> [Gradient.Stop] {
+        let hot = Color.orange, cold = Color.cyan, thr = tc(1)
+        let t = pts.map { tc($0.temp) }
+        let lo0 = t.min() ?? thr, hi0 = t.max() ?? thr
+        let base = tempDomain?.lowerBound ?? 0                       // dove parte il riempimento
+        let top = area ? max(hi0, base) : hi0, bottom = area ? min(lo0, base) : lo0
+        func st(_ c: Color, _ a: Double, _ l: Double) -> Gradient.Stop { .init(color: c.opacity(a), location: l) }
+        if bottom >= thr { return area ? [st(hot, 0.35, 0), st(hot, 0.02, 1)] : [st(hot, 1, 0), st(hot, 1, 1)] }
+        if top <= thr { return area ? [st(cold, 0.35, 0), st(cold, 0.02, 1)] : [st(cold, 1, 0), st(cold, 1, 1)] }
+        let loc = min(max((top - thr) / (top - bottom), 0), 1)
+        return area ? [st(hot, 0.35, 0), st(hot, 0.15, loc), st(cold, 0.30, loc), st(cold, 0.03, 1)]
+                    : [st(hot, 1, 0), st(hot, 1, loc), st(cold, 1, loc), st(cold, 1, 1)]
+    }
     func dayName(_ d: Date) -> String {
         let f = DateFormatter(); f.locale = appLocale; f.timeZone = m.tz; f.dateFormat = "EEE d"
         return f.string(from: d).capitalized
@@ -490,10 +504,10 @@ struct HourlyChart: View {
                 }
             }
             Chart(pts) { p in
-                AreaMark(x: .value("Ora", p.date), y: .value("°", tc(p.temp))).interpolationMethod(.catmullRom)
-                    .foregroundStyle(.linearGradient(colors: [.orange.opacity(0.35), .orange.opacity(0.02)], startPoint: .top, endPoint: .bottom))
+                AreaMark(x: .value("Ora", p.date), yStart: .value("base", tempDomain?.lowerBound ?? 0), yEnd: .value("°", tc(p.temp))).interpolationMethod(.catmullRom)
+                    .foregroundStyle(LinearGradient(stops: gradStops(area: true), startPoint: .top, endPoint: .bottom))
                 LineMark(x: .value("Ora", p.date), y: .value("°", tc(p.temp))).interpolationMethod(.catmullRom)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(LinearGradient(stops: gradStops(area: false), startPoint: .top, endPoint: .bottom))
                 ForEach(midnights, id: \.self) { d in
                     RuleMark(x: .value("Giorno", d)).foregroundStyle(.white.opacity(0.5)).lineStyle(StrokeStyle(lineWidth: 1))
                 }
