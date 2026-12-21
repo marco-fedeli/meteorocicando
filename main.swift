@@ -31,8 +31,22 @@ var tempUnit: String { appImperial ? "°F" : "°C" }
 
 // MARK: - Modelli
 
-struct Place: Codable, Equatable { var name: String; var lat: Double; var lon: Double }
-let bustoArsizio = Place(name: "Busto Arsizio", lat: 45.6112, lon: 8.8527)
+struct Place: Codable, Equatable {
+    var name: String; var lat: Double; var lon: Double
+    var area: String? = nil      // provincia o regione, es. "Varese"
+    var cc: String? = nil        // codice paese, es. "IT"
+    static func == (a: Place, b: Place) -> Bool { a.name == b.name && a.lat == b.lat && a.lon == b.lon }
+}
+let bustoArsizio = Place(name: "Busto Arsizio", lat: 45.6112, lon: 8.8527, area: "Varese", cc: "IT")
+/// "Varese, Italia" / "Varese, Italy" (il paese segue la lingua scelta)
+func placeDetail(_ p: Place) -> String? {
+    let country = p.cc.flatMap { appLocale.localizedString(forRegionCode: $0) }
+    let parts = [p.area, country].compactMap { $0 }.filter { !$0.isEmpty }
+    return parts.isEmpty ? nil : parts.joined(separator: ", ")
+}
+func placeLabel(_ p: Place) -> String { placeDetail(p).map { "\(p.name) — \($0)" } ?? p.name }
+/// Le città salvate prima di questa versione non hanno provincia e paese: aggiunge quelli di Busto Arsizio
+func enrich(_ p: Place) -> Place { p.area == nil && p.cc == nil && p.name == bustoArsizio.name ? bustoArsizio : p }
 
 struct Slot: Identifiable { let id: String; let label: String; let hours: String; let tmin: Double; let tmax: Double; let code: Int; let rain: Int; let wind: Double; let hum: Int }
 struct Day: Identifiable {
@@ -308,12 +322,12 @@ struct HistDay { let code: Int?; let tmax: Double?; let tmin: Double?; let preci
     private let ud = UserDefaults.standard
 
     init() {
-        if let d = ud.data(forKey: "place"), let p = try? JSONDecoder().decode(Place.self, from: d) { place = p }
+        if let d = ud.data(forKey: "place"), let p = try? JSONDecoder().decode(Place.self, from: d) { place = enrich(p) }
         _ = loadCache()
     }
 
     var places: [Place] {
-        get { (ud.data(forKey: "places").flatMap { try? JSONDecoder().decode([Place].self, from: $0) }) ?? [bustoArsizio] }
+        get { ((ud.data(forKey: "places").flatMap { try? JSONDecoder().decode([Place].self, from: $0) }) ?? [bustoArsizio]).map(enrich) }
         set { ud.set(try? JSONEncoder().encode(newValue), forKey: "places") }
     }
 
@@ -765,13 +779,15 @@ struct WeatherView: View {
         VStack(alignment: .leading, spacing: 8) {
             Menu {
                 ForEach(m.places, id: \.name) { p in
-                    Button(p == m.place ? "✓ \(p.name)" : p.name) { m.onExpand?(); m.setPlace(p); m.onPlaceChange?() }
+                    Button(p == m.place ? "✓ \(placeLabel(p))" : placeLabel(p)) { m.onExpand?(); m.setPlace(p); m.onPlaceChange?() }
                 }
                 Divider()
                 Button(L("Aggiungi città…", "Add city…")) { m.onAddCity?() }
             } label: {
                 HStack(spacing: 4) {
-                    Text(m.place.name).font(.system(size: 13, weight: .semibold))
+                    (Text(m.place.name).font(.system(size: 13, weight: .semibold))
+                     + Text(placeDetail(m.place).map { "  " + $0 } ?? "").font(.system(size: 11)).foregroundColor(.secondary.opacity(0.7)))
+                        .lineLimit(1)
                     Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
                 }.foregroundStyle(.secondary)
             }
@@ -1067,7 +1083,7 @@ struct ContentHeightKey: PreferenceKey {
         _ = add(L("Aggiorna", "Refresh"), #selector(doRefresh))
         let sub = NSMenu()
         for p in Model.shared.places {
-            let i = NSMenuItem(title: p.name, action: #selector(pickPlace(_:)), keyEquivalent: "")
+            let i = NSMenuItem(title: placeLabel(p), action: #selector(pickPlace(_:)), keyEquivalent: "")
             i.target = self; i.representedObject = p.name
             i.state = (p == Model.shared.place) ? .on : .off
             sub.addItem(i)
@@ -1143,12 +1159,15 @@ struct ContentHeightKey: PreferenceKey {
         let q = f.stringValue.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty, let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return }
         Task { @MainActor in
-            let u = URL(string: "https://geocoding-api.open-meteo.com/v1/search?name=\(enc)&count=1&language=it&format=json")!
+            let u = URL(string: "https://geocoding-api.open-meteo.com/v1/search?name=\(enc)&count=1&language=\(appLang)&format=json")!
             if let (d, _) = try? await URLSession.shared.data(from: u),
                let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
                let r = (j["results"] as? [[String: Any]])?.first,
                let name = r["name"] as? String, let lat = r["latitude"] as? Double, let lon = r["longitude"] as? Double {
-                Model.shared.setPlace(Place(name: name, lat: lat, lon: lon)); updateStatus(); refresh()
+                let cc = r["country_code"] as? String
+                var area = (cc == "IT" ? r["admin2"] : r["admin1"]) as? String ?? (r["admin1"] as? String)
+                for p in ["Provincia di ", "Provincia del ", "Provincia dell'", "Città metropolitana di ", "Province of ", "Metropolitan City of "] { if area?.hasPrefix(p) == true { area = String(area!.dropFirst(p.count)) } }
+                Model.shared.setPlace(Place(name: name, lat: lat, lon: lon, area: area, cc: cc)); updateStatus(); refresh()
             } else {
                 let e = NSAlert(); e.messageText = L("Città non trovata", "City not found"); e.informativeText = L("Prova con un altro nome.", "Try another name."); e.runModal()
             }
