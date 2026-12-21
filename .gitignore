@@ -1,0 +1,4 @@
+MeteoRocicando.app/
+build/
+.DS_Store
+*.bin
