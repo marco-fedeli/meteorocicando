@@ -599,7 +599,15 @@ struct RadarView: View {
 struct CompareView: View {
     @ObservedObject var m = Model.shared
 
-    func sign(_ v: Double, _ f: String) -> String { (v >= 0 ? "+" : "−") + String(format: f, abs(v)) }
+    /// Come String(format:) ma senza il "-0" quando il valore arrotondato è zero
+    func fmt(_ v: Double, _ f: String) -> String {
+        let t = String(format: f, v)
+        return t.hasPrefix("-") && Double(t) == 0 ? String(t.dropFirst()) : t
+    }
+    func sign(_ v: Double, _ f: String) -> String {
+        let t = String(format: f, abs(v))
+        return (v >= 0 || Double(t) == 0 ? "+" : "−") + t
+    }
 
     var body: some View {
         if m.days.isEmpty { EmptyView() } else {
@@ -665,9 +673,9 @@ struct CompareView: View {
     @ViewBuilder func row(_ label: String, _ now: Double, _ hist: [Double?], _ f: String) -> some View {
         GridRow {
             Text(label).foregroundStyle(.secondary).font(.system(size: 11)).gridColumnAlignment(.leading)
-            Text(String(format: f, now)).fontWeight(.semibold)
+            Text(fmt(now, f)).fontWeight(.semibold)
             ForEach(0..<hist.count, id: \.self) { i in
-                if let v = hist[i] { Text(String(format: f, v)) } else { Text("–").foregroundStyle(.tertiary) }
+                if let v = hist[i] { Text(fmt(v, f)) } else { Text("–").foregroundStyle(.tertiary) }
             }
         }
     }
