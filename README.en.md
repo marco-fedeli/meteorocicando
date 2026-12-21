@@ -16,6 +16,7 @@ Built for Busto Arsizio (Italy), but you can add any other city from the menu. T
 - **Multiple cities:** drop-down at the top of the panel, or right-click the icon → Locations.
 - **Evening notification:** after 7 pm, once a day, if tomorrow brings frost, heavy rain, strong wind, a thunderstorm or a big temperature swing.
 - **Offline:** without a network it shows the last saved data.
+- **Units:** metric (°C, km/h, mm, km) or imperial (°F, mph, inches, miles). It starts from your Mac's region and you can switch it with a right-click on the icon → Units.
 - **Launch at login:** right-click → "Launch at login".
 
 ## Requirements

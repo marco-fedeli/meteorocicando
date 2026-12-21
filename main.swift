@@ -12,6 +12,23 @@ var appLang: String = UserDefaults.standard.string(forKey: "lang")
 func L(_ it: String, _ en: String) -> String { appLang == "en" ? en : it }
 var appLocale: Locale { Locale(identifier: appLang == "en" ? "en_US" : "it_IT") }
 
+// MARK: - Unità (metriche / anglosassoni). I dati restano in °C, km/h, mm: si converte solo quando si mostra.
+
+var appImperial: Bool = {
+    if let u = UserDefaults.standard.string(forKey: "units") { return u == "us" }
+    return Locale.current.measurementSystem == .us
+}()
+func tc(_ c: Double) -> Double { appImperial ? c * 9 / 5 + 32 : c }          // temperatura
+func tt(_ c: Double) -> Int { Int(tc(c).rounded()) }
+func dtc(_ d: Double) -> Double { appImperial ? d * 9 / 5 : d }              // differenza di temperatura
+func spd(_ k: Double) -> Double { appImperial ? k * 0.621371 : k }           // velocità
+func spdI(_ k: Double) -> Int { Int(spd(k).rounded()) }
+var spdUnit: String { appImperial ? "mph" : "km/h" }
+func prc(_ mm: Double) -> Double { appImperial ? mm / 25.4 : mm }            // precipitazioni
+var prcUnit: String { appImperial ? "in" : "mm" }
+var prcFmt: String { appImperial ? "%.2f" : "%.1f" }
+var tempUnit: String { appImperial ? "°F" : "°C" }
+
 // MARK: - Modelli
 
 struct Place: Codable, Equatable { var name: String; var lat: Double; var lon: Double }
@@ -173,6 +190,7 @@ struct HistDay { let code: Int?; let tmax: Double?; let tmin: Double?; let preci
     var onPlaceChange: (() -> Void)?
     var onAddCity: (() -> Void)?
     @Published var hours: Int = 24
+    @Published var imperial: Bool = appImperial { didSet { appImperial = imperial; ud.set(imperial ? "us" : "metric", forKey: "units") } }
     @Published var contentH: CGFloat = 0
     @Published var lang: String = appLang { didSet { appLang = lang; ud.set(lang, forKey: "lang") } }
     @Published var mode: Int = 0            // 0 = grafico, 1 = radar, 2 = confronto
@@ -415,6 +433,13 @@ struct HistDay { let code: Int?; let tmax: Double?; let tmin: Double?; let preci
 
 // MARK: - Vista
 
+struct TempScale: ViewModifier {
+    let domain: ClosedRange<Double>?
+    @ViewBuilder func body(content: Content) -> some View {
+        if let domain { content.chartYScale(domain: domain) } else { content }
+    }
+}
+
 struct HourlyChart: View {
     let pts: [HourPoint]
     @ObservedObject var m = Model.shared
@@ -427,6 +452,13 @@ struct HourlyChart: View {
     var midnights: [Date] { pts.map(\.date).filter { cal.component(.hour, from: $0) == 0 } }
     // Stesso intervallo sull'asse X per i due grafici, così le linee di mezzanotte coincidono
     var dom: ClosedRange<Date> { (pts.first?.date ?? Date())...((pts.last?.date ?? Date()).addingTimeInterval(3600)) }
+    // In °F la scala parte da zero sarebbe troppo schiacciata: la stringo attorno ai valori (in °C resta automatica)
+    var tempDomain: ClosedRange<Double>? {
+        guard appImperial else { return nil }
+        let t = pts.map { tc($0.temp) }
+        guard let lo = t.min(), let hi = t.max() else { return nil }
+        return (((min(lo, 32) - 3) / 5).rounded(.down) * 5)...(((hi + 3) / 5).rounded(.up) * 5)
+    }
     func dayName(_ d: Date) -> String {
         let f = DateFormatter(); f.locale = appLocale; f.timeZone = m.tz; f.dateFormat = "EEE d"
         return f.string(from: d).capitalized
@@ -440,19 +472,20 @@ struct HourlyChart: View {
                 }.pickerStyle(.segmented).labelsHidden().frame(width: 200)
                 Spacer()
                 if let lo = pts.map(\.temp).min(), let hi = pts.map(\.temp).max() {
-                    Text("\(Int(lo.rounded()))° – \(Int(hi.rounded()))°").font(.system(size: 10)).foregroundStyle(.secondary)
+                    Text("\(tt(lo))° – \(tt(hi))°").font(.system(size: 10)).foregroundStyle(.secondary)
                 }
             }
             Chart(pts) { p in
-                AreaMark(x: .value("Ora", p.date), y: .value("°C", p.temp)).interpolationMethod(.catmullRom)
+                AreaMark(x: .value("Ora", p.date), y: .value("°", tc(p.temp))).interpolationMethod(.catmullRom)
                     .foregroundStyle(.linearGradient(colors: [.orange.opacity(0.35), .orange.opacity(0.02)], startPoint: .top, endPoint: .bottom))
-                LineMark(x: .value("Ora", p.date), y: .value("°C", p.temp)).interpolationMethod(.catmullRom)
+                LineMark(x: .value("Ora", p.date), y: .value("°", tc(p.temp))).interpolationMethod(.catmullRom)
                     .foregroundStyle(.orange)
                 ForEach(midnights, id: \.self) { d in
                     RuleMark(x: .value("Giorno", d)).foregroundStyle(.white.opacity(0.5)).lineStyle(StrokeStyle(lineWidth: 1))
                 }
             }
             .chartXScale(domain: dom)
+            .modifier(TempScale(domain: tempDomain))
             .chartOverlay { proxy in
                 GeometryReader { g in
                     let frame = g[proxy.plotAreaFrame]
@@ -585,7 +618,7 @@ struct RadarView: View {
             }
             .overlay(alignment: .bottomLeading) {
                 let km = Int((radarW * 40_075_017 * cos(m.place.lat * .pi / 180) / (512 * pow(2.0, Double(m.radarZoom))) / 1000).rounded())
-                Text("≈ \(km) km").font(.system(size: 9, weight: .medium).monospacedDigit())
+                Text("≈ \(appImperial ? Int((Double(km) * 0.621371).rounded()) : km) \(appImperial ? "mi" : "km")").font(.system(size: 9, weight: .medium).monospacedDigit())
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(.black.opacity(0.55), in: Capsule()).foregroundStyle(.white).padding(6)
             }
@@ -647,10 +680,10 @@ struct CompareView: View {
                             if let c = y.1?.code { Image(systemName: symbol(c)).symbolRenderingMode(.multicolor) } else { Text("–").foregroundStyle(.tertiary) }
                         }
                     }.font(.system(size: 15))
-                    row("Max °C", d.tmax, years.map { $0.1?.tmax }, "%.0f")
-                    row("Min °C", d.tmin, years.map { $0.1?.tmin }, "%.0f")
-                    row(L("Pioggia mm", "Rain mm"), d.precip, years.map { $0.1?.precip }, "%.1f")
-                    row(L("Vento km/h", "Wind km/h"), d.wind, years.map { $0.1?.wind }, "%.0f")
+                    row("Max \(tempUnit)", tc(d.tmax), years.map { $0.1?.tmax.map(tc) }, "%.0f")
+                    row("Min \(tempUnit)", tc(d.tmin), years.map { $0.1?.tmin.map(tc) }, "%.0f")
+                    row(L("Pioggia \(prcUnit)", "Rain \(prcUnit)"), prc(d.precip), years.map { $0.1?.precip.map(prc) }, prcFmt)
+                    row(L("Vento \(spdUnit)", "Wind \(spdUnit)"), spd(d.wind), years.map { $0.1?.wind.map(spd) }, "%.0f")
                 }.font(.system(size: 12).monospacedDigit())
 
                 // Sintesi rispetto alla media degli anni disponibili
@@ -662,7 +695,7 @@ struct CompareView: View {
                     let (txt, col): (String, Color) = mean >= 1.5 ? (L("Più caldo del solito", "Warmer than usual"), .orange) : (mean <= -1.5 ? (L("Più freddo del solito", "Colder than usual"), .cyan) : (L("In linea con gli ultimi anni", "In line with recent years"), .secondary))
                     HStack(spacing: 6) {
                         Text(txt).fontWeight(.semibold).foregroundStyle(col)
-                        Text("max \(sign(a, "%.1f"))° · min \(sign(b, "%.1f"))° \(L("vs media", "vs avg of")) \(avail.count) \(L("anni", "years"))").foregroundStyle(.secondary)
+                        Text("max \(sign(dtc(a), "%.1f"))° · min \(sign(dtc(b), "%.1f"))° \(L("vs media", "vs avg of")) \(avail.count) \(L("anni", "years"))").foregroundStyle(.secondary)
                     }.font(.system(size: 10.5))
                 }
             }
@@ -746,20 +779,20 @@ struct WeatherView: View {
             if let c = m.current {
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("\(Int(c.temp.rounded()))°").font(.system(size: 52, weight: .light))
+                        Text("\(tt(c.temp))°").font(.system(size: 52, weight: .light))
                         Text(descr(c.code)).font(.system(size: 13, weight: .medium))
                         HStack(spacing: 5) {
-                            Text("\(L("Percepita", "Feels like")) \(Int(c.feels.rounded()))°").foregroundStyle(.secondary)
+                            Text("\(L("Percepita", "Feels like")) \(tt(c.feels))°").foregroundStyle(.secondary)
                             Text(comfort(c.feels).0).fontWeight(.semibold).foregroundStyle(comfort(c.feels).1)
                                 .padding(.horizontal, 6).padding(.vertical, 1)
                                 .background(comfort(c.feels).1.opacity(0.18), in: Capsule())
                             Text("· \(L("Umidità", "Humidity")) \(c.hum)%").foregroundStyle(.secondary)
                         }.font(.system(size: 11))
                         HStack(spacing: 4) {
-                            Text("\(L("Vento", "Wind")) \(Int(c.wind.rounded())) km/h").foregroundStyle(.secondary)
+                            Text("\(L("Vento", "Wind")) \(spdI(c.wind)) \(spdUnit)").foregroundStyle(.secondary)
                             Image(systemName: "arrow.up").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
                                 .rotationEffect(.degrees(c.dir + 180))
-                            Text("\(L("da", "from")) \(compass(c.dir)) · \(L("raffiche", "gusts")) \(Int(c.gust.rounded())) km/h").foregroundStyle(.secondary)
+                            Text("\(L("da", "from")) \(compass(c.dir)) · \(L("raffiche", "gusts")) \(spdI(c.gust)) \(spdUnit)").foregroundStyle(.secondary)
                         }.font(.system(size: 11))
                     }
                     Spacer()
@@ -851,8 +884,8 @@ struct WeatherView: View {
                                 else { Color.clear }
                             }.frame(width: 30, height: 14, alignment: .leading)
                             TempBar(tmin: d.tmin, tmax: d.tmax, gmin: gmin, gmax: gmax).frame(maxWidth: .infinity).padding(.horizontal, 6)
-                            Text("\(Int(d.tmin.rounded()))°").foregroundStyle(.secondary).frame(width: 30, alignment: .trailing)
-                            Text("\(Int(d.tmax.rounded()))°").fontWeight(.semibold).frame(width: 30, alignment: .trailing)
+                            Text("\(tt(d.tmin))°").foregroundStyle(.secondary).frame(width: 30, alignment: .trailing)
+                            Text("\(tt(d.tmax))°").fontWeight(.semibold).frame(width: 30, alignment: .trailing)
                             trend(i > 0 ? d.tmax - m.days[i - 1].tmax : nil)
                         }.font(.system(size: 12).monospacedDigit())
                         .contentShape(Rectangle())
@@ -875,7 +908,7 @@ struct WeatherView: View {
                                 if let h = holidayName(d.id) {
                                     Label(h, systemImage: "star.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(holidayBlue)
                                 }
-                                Text(L("Vento da \(compass(d.dir)) · raffiche fino a \(Int(d.gust.rounded())) km/h", "Wind from \(compass(d.dir)) · gusts up to \(Int(d.gust.rounded())) km/h"))
+                                Text(L("Vento da \(compass(d.dir)) · raffiche fino a \(spdI(d.gust)) \(spdUnit)", "Wind from \(compass(d.dir)) · gusts up to \(spdI(d.gust)) \(spdUnit)"))
                                     .font(.system(size: 11)).foregroundStyle(.secondary).padding(.bottom, 4)
                                 ForEach(Array(d.slots.enumerated()), id: \.element.id) { (k, sl) in
                                     HStack(spacing: 2) {
@@ -888,8 +921,8 @@ struct WeatherView: View {
                                         Image(systemName: "humidity.fill").foregroundStyle(.cyan).frame(width: 16)
                                         Text("\(sl.hum)%").frame(width: 36, alignment: .leading)
                                         Spacer(minLength: 0)
-                                        Text("\(Int(sl.tmin.rounded()))°").foregroundStyle(sl.tmin <= 0 ? Color.cyan : Color.secondary).frame(width: 32, alignment: .trailing)
-                                        Text("\(Int(sl.tmax.rounded()))°").fontWeight(.semibold).frame(width: 32, alignment: .trailing)
+                                        Text("\(tt(sl.tmin))°").foregroundStyle(sl.tmin <= 0 ? Color.cyan : Color.secondary).frame(width: 32, alignment: .trailing)
+                                        Text("\(tt(sl.tmax))°").fontWeight(.semibold).frame(width: 32, alignment: .trailing)
                                         trend(k > 0 ? sl.tmax - d.slots[k - 1].tmax : nil)
                                     }.lineLimit(1).font(.system(size: 12.5).monospacedDigit())
                                 }
@@ -899,7 +932,7 @@ struct WeatherView: View {
                         }
                     }
                 }
-                Text(L("Gelo: minima ≤ 0° · arancione = rischio ghiaccio · frecce = massima vs prima · date in blu = festività", "Frost: low ≤ 0° · orange = ice risk · arrows = high vs previous day · blue dates = Italian holidays"))
+                Text(L("Gelo: minima ≤ \(tt(0))° · arancione = rischio ghiaccio · frecce = massima vs prima · date in blu = festività", "Frost: low ≤ \(tt(0))° · orange = ice risk · arrows = high vs previous day · blue dates = Italian holidays"))
                     .font(.system(size: 9)).foregroundStyle(.tertiary)
             } else {
                 Text(m.error ?? L("Caricamento…", "Loading…")).foregroundStyle(.secondary)
@@ -994,7 +1027,7 @@ struct ContentHeightKey: PreferenceKey {
         b.image = NSImage(systemSymbolName: symbol(c.code), accessibilityDescription: L("Meteo", "Weather"))
         let t = Int(c.temp.rounded())
         let color: NSColor = t <= 0 ? .systemCyan : (t >= 30 ? .systemOrange : .labelColor)
-        let s = NSMutableAttributedString(string: " \(t)°", attributes: [.foregroundColor: color, .font: NSFont.menuBarFont(ofSize: 0)])
+        let s = NSMutableAttributedString(string: " \(tt(c.temp))°", attributes: [.foregroundColor: color, .font: NSFont.menuBarFont(ofSize: 0)])
         let alert = c.code >= 95 || m.days.prefix(2).contains { $0.ice == 2 }
         if alert { s.append(NSAttributedString(string: " ●", attributes: [.foregroundColor: NSColor.systemRed, .font: NSFont.menuBarFont(ofSize: 0)])) }
         b.attributedTitle = s
@@ -1011,13 +1044,13 @@ struct ContentHeightKey: PreferenceKey {
         guard ud.string(forKey: "lastNotice") != key else { return }
         let t = m.days[1], today = m.days[0]
         var parts: [String] = []
-        if t.ice == 2 { parts.append(L("rischio ghiaccio (min \(Int(t.tmin.rounded()))°)", "ice risk (low \(Int(t.tmin.rounded()))°)")) }
-        else if t.ice == 1 { parts.append(L("gelo (min \(Int(t.tmin.rounded()))°)", "frost (low \(Int(t.tmin.rounded()))°)")) }
+        if t.ice == 2 { parts.append(L("rischio ghiaccio (min \(tt(t.tmin))°)", "ice risk (low \(tt(t.tmin))°)")) }
+        else if t.ice == 1 { parts.append(L("gelo (min \(tt(t.tmin))°)", "frost (low \(tt(t.tmin))°)")) }
         if t.rain >= 60 { parts.append(L("pioggia \(t.rain)%", "rain \(t.rain)%")) }
-        if t.wind >= 35 { parts.append(L("vento \(Int(t.wind.rounded())) km/h", "wind \(Int(t.wind.rounded())) km/h")) }
+        if t.wind >= 35 { parts.append(L("vento \(spdI(t.wind)) \(spdUnit)", "wind \(spdI(t.wind)) \(spdUnit)")) }
         if t.code >= 95 { parts.append(L("temporale", "thunderstorm")) }
         let dt = t.tmax - today.tmax
-        if abs(dt) >= 6 { parts.append(L("massima \(Int(t.tmax.rounded()))° (\(dt > 0 ? "in rialzo" : "in calo"))", "high \(Int(t.tmax.rounded()))° (\(dt > 0 ? "warmer" : "cooler"))")) }
+        if abs(dt) >= 6 { parts.append(L("massima \(tt(t.tmax))° (\(dt > 0 ? "in rialzo" : "in calo"))", "high \(tt(t.tmax))° (\(dt > 0 ? "warmer" : "cooler"))")) }
         guard !parts.isEmpty else { return }
         let content = UNMutableNotificationContent()
         content.title = L("Domani a \(m.place.name)", "Tomorrow in \(m.place.name)")
@@ -1051,6 +1084,12 @@ struct ContentHeightKey: PreferenceKey {
             let i = NSMenuItem(title: name, action: #selector(pickLang(_:)), keyEquivalent: ""); i.target = self; i.representedObject = code
             i.state = appLang == code ? .on : .off; lg.addItem(i)
         }
+        let un = NSMenu()
+        for (code, name) in [("metric", L("Metriche (°C, km/h)", "Metric (°C, km/h)")), ("us", L("Anglosassoni (°F, mph)", "Imperial (°F, mph)"))] {
+            let i = NSMenuItem(title: name, action: #selector(pickUnits(_:)), keyEquivalent: ""); i.target = self; i.representedObject = code
+            i.state = (code == "us") == appImperial ? .on : .off; un.addItem(i)
+        }
+        let uni = NSMenuItem(title: L("Unità", "Units"), action: nil, keyEquivalent: ""); uni.submenu = un; m.addItem(uni)
         let lgi = NSMenuItem(title: L("Lingua", "Language"), action: nil, keyEquivalent: ""); lgi.submenu = lg; m.addItem(lgi)
         m.addItem(.separator())
         _ = add(L("Esci", "Quit"), #selector(quit), key: "q")
@@ -1076,6 +1115,12 @@ struct ContentHeightKey: PreferenceKey {
     @objc func pickPlace(_ s: NSMenuItem) {
         guard let p = Model.shared.places.first(where: { $0.name == s.representedObject as? String }) else { return }
         Model.shared.setPlace(p); updateStatus(); refresh()
+    }
+
+    @objc func pickUnits(_ s: NSMenuItem) {
+        guard let c = s.representedObject as? String else { return }
+        Model.shared.imperial = (c == "us")
+        updateStatus()
     }
 
     @objc func pickLang(_ s: NSMenuItem) {

@@ -17,6 +17,7 @@ Pensato per Busto Arsizio, ma puoi aggiungere altre città dal menu.
 - **Notifica serale:** dopo le 19, una volta al giorno, se domani c'è gelo, pioggia forte, vento forte, temporale o un grosso sbalzo di temperatura.
 - **Offline:** senza rete mostra l'ultimo dato salvato.
 - **Avvio al login:** clic destro → "Avvia al login".
+- **Unità:** metriche (°C, km/h, mm, km) o anglosassoni (°F, mph, pollici, miglia). Partono in base alla regione del Mac; si cambiano con clic destro sull'icona → Unità.
 - **Lingua:** italiano o inglese. Parte nella lingua del sistema; si cambia con clic destro sull'icona → Lingua.
 
 ## Requisiti
