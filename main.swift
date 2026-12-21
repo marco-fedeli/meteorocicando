@@ -1163,8 +1163,10 @@ struct ContentHeightKey: PreferenceKey {
             try svc.register()
         } catch {
             let e = NSAlert(); e.messageText = L("Impossibile attivare l'avvio al login", "Could not enable launch at login")
-            e.informativeText = error.localizedDescription + L("\n\nProva a spostare MeteoRocicando.app nella cartella Applicazioni e riattivare l'opzione.", "\n\nTry moving MeteoRocicando.app to the Applications folder and enabling the option again.")
-            e.runModal(); return
+            e.informativeText = error.localizedDescription + L("\n\nControlla in Impostazioni di Sistema → Generali → Elementi login: se c'è una voce vecchia (per esempio con un nome precedente) eliminala, poi riprova. Puoi anche aggiungere MeteoRocicando a mano con il pulsante +. L'app deve stare in Applicazioni.", "\n\nCheck System Settings → General → Login Items: if there is an old entry (for example under a previous name), remove it and try again. You can also add MeteoRocicando by hand with the + button. The app must be in Applications.")
+            e.addButton(withTitle: L("Apri Impostazioni", "Open Settings")); e.addButton(withTitle: "OK")
+            if e.runModal() == .alertFirstButtonReturn { SMAppService.openSystemSettingsLoginItems() }
+            return
         }
         if svc.status == .requiresApproval {
             let e = NSAlert(); e.messageText = L("Serve la tua approvazione", "Your approval is needed")
