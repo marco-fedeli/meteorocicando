@@ -56,7 +56,8 @@ struct Day: Identifiable {
     let slots: [Slot]
 }
 struct Current { let temp: Double; let feels: Double; let code: Int; let wind: Double; let gust: Double; let dir: Double; let hum: Int }
-struct HourPoint: Identifiable { let id: Int; let date: Date; let temp: Double; let rain: Int; let code: Int }
+struct HourPoint: Identifiable { let id: Int; let date: Date; let temp: Double; let rain: Int; let code: Int; var mm: Double = 0 }
+struct PollenItem: Identifiable { let id: String; let name: String; let value: Double }
 
 func symbol(_ c: Int) -> String {
     switch c {
@@ -313,6 +314,8 @@ struct HistDay { let code: Int?; let tmax: Double?; let tmin: Double?; let preci
     @Published var hourly: [HourPoint] = []
     @Published var aqi: Int?
     @Published var pm25: Double?
+    @Published var pollen: [PollenItem] = []
+    @Published var yTemp: Double?          // temperatura di ieri alla stessa ora
     @Published var updated: Date?
     @Published var error: String?
     @Published var offline = false
@@ -335,7 +338,7 @@ struct HistDay { let code: Int?; let tmax: Double?; let tmin: Double?; let preci
         place = p
         ud.set(try? JSONEncoder().encode(p), forKey: "place")
         if !places.contains(p) { places = places + [p] }
-        current = nil; days = []; hourly = []; aqi = nil; pm25 = nil; open = nil; radarFrames = []; radarTime = nil; history = [:]; historyTime = nil; cmpIndex = 0
+        current = nil; days = []; hourly = []; aqi = nil; pm25 = nil; pollen = []; yTemp = nil; open = nil; radarFrames = []; radarTime = nil; history = [:]; historyTime = nil; cmpIndex = 0
         _ = loadCache()
     }
 
@@ -345,10 +348,22 @@ struct HistDay { let code: Int?; let tmax: Double?; let tmin: Double?; let preci
         return d
     }
 
+    /// Temperatura di ieri alla stessa ora, per il confronto "rispetto a ieri"
+    func loadYesterday() async {
+        let ll = String(format: "latitude=%.4f&longitude=%.4f", place.lat, place.lon)
+        let requested = place
+        guard let d = try? await fetch("https://api.open-meteo.com/v1/forecast?\(ll)&hourly=temperature_2m&past_days=1&forecast_days=1&timezone=auto"),
+              let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+              let h = j["hourly"] as? [String: Any], let t = h["temperature_2m"] as? [Any], requested == place else { return }
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = tz
+        let hour = cal.component(.hour, from: Date())
+        if hour < t.count, let v = t[hour] as? NSNumber { yTemp = v.doubleValue }
+    }
+
     func load() async {
         let ll = String(format: "latitude=%.4f&longitude=%.4f", place.lat, place.lon)
         let f = "https://api.open-meteo.com/v1/forecast?\(ll)&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m,relative_humidity_2m&hourly=temperature_2m,weather_code,precipitation_probability,precipitation,wind_speed_10m,relative_humidity_2m,soil_temperature_0cm&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant,precipitation_sum,sunrise,sunset,uv_index_max&timezone=auto&forecast_days=10"
-        let a = "https://air-quality-api.open-meteo.com/v1/air-quality?\(ll)&current=european_aqi,pm2_5&timezone=auto"
+        let a = "https://air-quality-api.open-meteo.com/v1/air-quality?\(ll)&current=european_aqi,pm2_5,alder_pollen,birch_pollen,grass_pollen,mugwort_pollen,olive_pollen,ragweed_pollen&timezone=auto"
         let requested = place
         var failure: Error?
         for attempt in 0..<2 {
@@ -360,6 +375,7 @@ struct HistDay { let code: Int?; let tmax: Double?; let tmin: Double?; let preci
                 ud.set(fd, forKey: "c.f"); ud.set(ad, forKey: "c.a")
                 ud.set(Date(), forKey: "c.t"); ud.set(try? JSONEncoder().encode(place), forKey: "c.p")
                 updated = Date(); offline = false; error = nil; lastError = nil
+                Task { await loadYesterday() }
                 return
             } catch {
                 failure = error
@@ -434,14 +450,18 @@ struct HistDay { let code: Int?; let tmax: Double?; let tmin: Double?; let preci
                            hum: hum, uv: D(uvs[i]), precip: i < ps.count ? D(ps[i]) : 0, ice: high ? 2 : (tmin <= 0 ? 1 : 0), slots: slots))
         }
         var pts: [HourPoint] = []
-        for (n, s) in htime.enumerated() { if let d = hF.date(from: s), n < ht.count { pts.append(HourPoint(id: n, date: d, temp: D(ht[n]), rain: Int(D(hp[n])), code: Int(D(hc[n])))) } }
+        for (n, s) in htime.enumerated() { if let d = hF.date(from: s), n < ht.count { pts.append(HourPoint(id: n, date: d, temp: D(ht[n]), rain: Int(D(hp[n])), code: Int(D(hc[n])), mm: n < hprec.count ? D(hprec[n]) : 0)) } }
 
-        var aq: Int? = nil, pm: Double? = nil
+        var aq: Int? = nil, pm: Double? = nil, pl: [PollenItem] = []
         if let ad, let aj = try? JSONSerialization.jsonObject(with: ad) as? [String: Any], let ac = aj["current"] as? [String: Any] {
             if let v = ac["european_aqi"] as? NSNumber { aq = v.intValue }
             if let v = ac["pm2_5"] as? NSNumber { pm = v.doubleValue }
+            let names = [("grass_pollen", L("Graminacee", "Grass")), ("birch_pollen", L("Betulla", "Birch")), ("alder_pollen", L("Ontano", "Alder")),
+                         ("olive_pollen", L("Olivo", "Olive")), ("mugwort_pollen", L("Artemisia", "Mugwort")), ("ragweed_pollen", L("Ambrosia", "Ragweed"))]
+            pl = names.compactMap { (k, n) in (ac[k] as? NSNumber).map { PollenItem(id: k, name: n, value: $0.doubleValue) } }
+                .filter { $0.value >= 20 }.sorted { $0.value > $1.value }
         }
-        tz = zone; current = cur; days = out; hourly = pts; aqi = aq; pm25 = pm
+        tz = zone; current = cur; days = out; hourly = pts; aqi = aq; pm25 = pm; pollen = pl
     }
 }
 
@@ -774,6 +794,41 @@ struct WeatherView: View {
         return (p.code, label)
     }
 
+    // Quando piove nelle prossime 24 ore: prima finestra di ore con pioggia (>= 0,1 mm e probabilità >= 30%)
+    func rainSummary() -> (String, Bool) {
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = m.tz
+        let start = cal.dateInterval(of: .hour, for: Date())?.start ?? Date()
+        let pts = Array(m.hourly.filter { $0.date >= start }.prefix(25))
+        func wet(_ p: HourPoint) -> Bool { p.mm >= 0.1 && p.rain >= 30 }
+        guard let i = pts.firstIndex(where: wet) else { return (L("Nessuna pioggia nelle prossime 24 ore", "No rain in the next 24 hours"), false) }
+        var j = i
+        while j + 1 < pts.count && wet(pts[j + 1]) { j += 1 }
+        let total = pts[i...j].map(\.mm).reduce(0, +)
+        let snow = (71...77).contains(pts[i].code) || pts[i].code == 85 || pts[i].code == 86
+        let what = snow ? L("Neve", "Snow") : L("Pioggia", "Rain")
+        let f = DateFormatter(); f.locale = appLocale; f.timeZone = m.tz; f.dateFormat = "H"
+        func hh(_ d: Date) -> String { f.string(from: d) }
+        let end = pts[j].date.addingTimeInterval(3600)
+        let mm = String(format: prcFmt, prc(total)) + " " + prcUnit
+        var t: String
+        if i == 0 {
+            t = j == pts.count - 1 ? L("\(what) in corso", "\(what) ongoing") : L("\(what) in corso, fino alle \(hh(end))", "\(what) now, until \(hh(end))")
+        } else {
+            let sameDay = cal.isDate(pts[i].date, inSameDayAs: Date())
+            let day = sameDay ? "" : L("domani ", "tomorrow ")
+            t = L("\(what) \(day)dalle \(hh(pts[i].date)) alle \(hh(end))", "\(what) \(day)from \(hh(pts[i].date)) to \(hh(end))")
+        }
+        return (t + " · " + mm, true)
+    }
+
+    func pollenLevel(_ v: Double) -> (String, Color) {
+        switch v {
+        case ..<50: return (L("moderato", "moderate"), .yellow)
+        case ..<150: return (L("alto", "high"), .orange)
+        default: return (L("molto alto", "very high"), .red)
+        }
+    }
+
     // Prossimo evento solare (alba/tramonto) e minuti mancanti, nell'ora della città
     func nextSun() -> (sunrise: Bool, label: String)? {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = m.tz; f.dateFormat = "yyyy-MM-dd HH:mm"
@@ -809,7 +864,16 @@ struct WeatherView: View {
             if let c = m.current {
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("\(tt(c.temp))°").font(.system(size: 52, weight: .light))
+                        HStack(alignment: .lastTextBaseline, spacing: 8) {
+                            Text("\(tt(c.temp))°").font(.system(size: 52, weight: .light))
+                            if let y = m.yTemp {
+                                let d = c.temp - y
+                                let dd = Int(dtc(d).rounded())
+                                Text(abs(d) < 1 ? L("come ieri", "same as yesterday") : "\(dd > 0 ? "+" : "−")\(abs(dd))° \(L("rispetto a ieri", "vs yesterday"))")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(abs(d) < 1 ? Color.secondary : (d > 0 ? Color.orange : Color.cyan))
+                            }
+                        }
                         Text(descr(c.code)).font(.system(size: 13, weight: .medium))
                         HStack(spacing: 5) {
                             Text("\(L("Percepita", "Feels like")) \(tt(c.feels))°").foregroundStyle(.secondary)
@@ -864,6 +928,21 @@ struct WeatherView: View {
                         if let p = m.pm25 { Text("· PM2.5 \(Int(p.rounded()))").foregroundStyle(.tertiary) }
                     }
                 }.font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
+                let rs = rainSummary()
+                HStack(spacing: 6) {
+                    Image(systemName: rs.1 ? "cloud.rain.fill" : "sun.max.fill").symbolRenderingMode(.multicolor)
+                    Text(rs.0)
+                }.font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
+                if !m.pollen.isEmpty {
+                    HStack(spacing: 6) {
+                        Image(systemName: "allergens").foregroundStyle(.yellow)
+                        Text(L("Polline", "Pollen") + ":")
+                        ForEach(m.pollen.prefix(2)) { p in
+                            let lv = pollenLevel(p.value)
+                            Text("\(p.name) \(lv.0)").foregroundStyle(lv.1)
+                        }
+                    }.font(.system(size: 11)).foregroundStyle(.secondary)
+                }
                 Divider()
                 let now = Date().addingTimeInterval(-3600)
                 let next = Array(m.hourly.filter { $0.date >= now }.prefix(m.hours + 1))
@@ -934,6 +1013,10 @@ struct WeatherView: View {
                                 }.font(.system(size: 13, weight: .medium).monospacedDigit())
                                 if let w = isoWeek(d.id) {
                                     Label("\(L("Settimana", "Week")) \(w)", systemImage: "calendar").font(.system(size: 11)).foregroundStyle(.secondary)
+                                }
+                                if d.precip > 0 {
+                                    Label("\(L("Precipitazioni", "Precipitation")): \(String(format: prcFmt, prc(d.precip))) \(prcUnit)", systemImage: "drop.fill")
+                                        .font(.system(size: 11)).foregroundStyle(.secondary)
                                 }
                                 if let h = holidayName(d.id) {
                                     Label(h, systemImage: "star.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(holidayBlue)
@@ -1028,6 +1111,18 @@ struct ContentHeightKey: PreferenceKey {
         let args = CommandLine.arguments
         if args.contains("--radar") { Model.shared.mode = 1 }
         if args.contains("--compare") { Model.shared.mode = 2 }
+        if args.contains("--fakerain") {       // prova: pioggia tra 3 e 6 ore da adesso
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                let m = Model.shared, now = Date()
+                m.hourly = m.hourly.map { p in
+                    let k = p.date.timeIntervalSince(now) / 3600
+                    return k > 2 && k < 6 ? HourPoint(id: p.id, date: p.date, temp: p.temp, rain: 80, code: 61, mm: 1.2) : p
+                }
+            }
+        }
+        if args.contains("--fakepollen") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { Model.shared.pollen = [PollenItem(id: "grass_pollen", name: L("Graminacee", "Grass"), value: 80), PollenItem(id: "birch_pollen", name: L("Betulla", "Birch"), value: 25)] }
+        }
         if let n = args.first(where: { $0.hasPrefix("--expand=") }).flatMap({ Int($0.dropFirst(9)) }) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { let m = Model.shared; if m.days.indices.contains(n) { m.open = m.days[n].id } }
         }
