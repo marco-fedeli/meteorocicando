@@ -5,6 +5,8 @@
 Un piccolo meteo per la **barra dei menu di macOS**, scritto in SwiftUI in un solo file.
 Clic sull'icona: si apre un pannello con previsioni, radar e confronto storico, e si richiude da solo dopo 10 secondi (a meno che tu non interagisca).
 
+<p align="center"><img src="docs/screenshot-it.png" alt="MeteoRocicando" width="380"></p>
+
 Pensato per Busto Arsizio, ma puoi aggiungere altre città dal menu.
 
 ## Cosa fa

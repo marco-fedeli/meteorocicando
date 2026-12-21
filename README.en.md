@@ -5,6 +5,8 @@
 A small weather app for the **macOS menu bar**, written in SwiftUI in a single file.
 Click the icon: a panel shows forecasts, radar and a historical comparison, and closes by itself after 10 seconds (unless you interact with it).
 
+<p align="center"><img src="docs/screenshot-en.png" alt="MeteoRocicando" width="380"></p>
+
 Built for Busto Arsizio (Italy), but you can add any other city from the menu. The interface is available in **English and Italian**: it starts in your system language and you can switch it with a right-click on the icon → Language.
 
 ## What it does
