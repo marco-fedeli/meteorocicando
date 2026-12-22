@@ -700,8 +700,11 @@ struct HourlyChart: View {
                 }
             }
             .frame(height: 26)
-            if let h = hovered { Text(hoverText(h)).font(.system(size: 10, weight: .semibold).monospacedDigit()).foregroundStyle(.yellow) }
-            else { Text(chartNames[metric]).font(.system(size: 9)).foregroundStyle(.tertiary).frame(height: 12) }
+            // Altezza fissa: se cambiasse al passaggio del mouse il pannello si ridimensionerebbe (scatto)
+            Group {
+                if let h = hovered { Text(hoverText(h)).font(.system(size: 10, weight: .semibold).monospacedDigit()).foregroundStyle(.yellow) }
+                else { Text(chartNames[metric]).font(.system(size: 9)).foregroundStyle(.tertiary) }
+            }.lineLimit(1).frame(height: 14)
         }
     }
 }
@@ -1271,7 +1274,7 @@ struct WeatherView: View {
     // Se il pannello è più alto dello schermo (giorno aperto) diventa scorrevole invece di uscire dallo schermo
     var body: some View {
         let maxH = max(300, (NSScreen.main?.visibleFrame.height ?? 800) - 24)
-        ScrollView(.vertical, showsIndicators: true) {
+        ScrollView(.vertical, showsIndicators: m.contentH > maxH) {   // barra solo se il pannello supera lo schermo
             content.background(GeometryReader { g in Color.clear.preference(key: ContentHeightKey.self, value: g.size.height) })
         }
         .onPreferenceChange(ContentHeightKey.self) { h in DispatchQueue.main.async { if abs(m.contentH - h) > 0.5 { m.contentH = h } } }
