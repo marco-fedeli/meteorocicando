@@ -27,6 +27,13 @@ Built for Busto Arsizio (Italy), but you can add any other city from the menu. T
 - **Units:** metric (°C, km/h, mm, km) or imperial (°F, mph, inches, miles). It starts from your Mac's region and you can switch it with a right-click on the icon → Units.
 - **Launch at login:** right-click → "Launch at login".
 
+## Download the app
+
+1. Download `MeteoRocicando.zip` from the [latest release](https://github.com/marco-fedeli/meteorocicando/releases/latest), unzip it and move the app to **Applications**.
+2. macOS blocks it on first launch because it is not signed with an Apple certificate. Go to **System Settings → Privacy & Security** and click **Open Anyway** (on macOS 13 and 14, right-click the app → Open is enough).
+
+It runs on Apple Silicon and Intel Macs. The icon appears in the menu bar, not in the Dock.
+
 ## Requirements
 
 - macOS 13 or later

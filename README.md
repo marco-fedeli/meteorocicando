@@ -28,6 +28,13 @@ Pensato per Busto Arsizio, ma puoi aggiungere altre città dal menu.
 - **Unità:** metriche (°C, km/h, mm, km) o anglosassoni (°F, mph, pollici, miglia). Partono in base alla regione del Mac; si cambiano con clic destro sull'icona → Unità.
 - **Lingua:** italiano o inglese. Parte nella lingua del sistema; si cambia con clic destro sull'icona → Lingua.
 
+## Scaricare l'app pronta
+
+1. Scarica `MeteoRocicando.zip` dall'[ultima versione](https://github.com/marco-fedeli/meteorocicando/releases/latest), aprilo e sposta l'app in **Applicazioni**.
+2. Al primo avvio macOS la blocca, perché non è firmata con un certificato Apple. Vai in **Impostazioni di Sistema → Privacy e sicurezza** e premi **Apri comunque** (su macOS 13 e 14 basta clic destro sull'app → Apri).
+
+Funziona su Mac Apple Silicon e Intel. L'icona compare nella barra dei menu, non nel Dock.
+
 ## Requisiti
 
 - macOS 13 o successivo
