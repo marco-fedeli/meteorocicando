@@ -48,15 +48,16 @@ func placeLabel(_ p: Place) -> String { placeDetail(p).map { "\(p.name) — \($0
 /// Le città salvate prima di questa versione non hanno provincia e paese: aggiunge quelli di Busto Arsizio
 func enrich(_ p: Place) -> Place { p.area == nil && p.cc == nil && p.name == bustoArsizio.name ? bustoArsizio : p }
 
-struct Slot: Identifiable { let id: String; let label: String; let hours: String; let tmin: Double; let tmax: Double; let code: Int; let rain: Int; let wind: Double; let hum: Int }
+struct Slot: Identifiable { let id: String; let label: String; let hours: String; let tmin: Double; let tmax: Double; let code: Int; let rain: Int; let wind: Double; let hum: Int; var gust: Double = 0; var cloud: Int = 0; var sun: Double = 0 }
 struct Day: Identifiable {
     let id: String; let wd: String; let dn: String; let code: Int; let tmax: Double; let tmin: Double
     let rain: Int; let wind: Double; let gust: Double; let dir: Double; let sunrise: String; let sunset: String; let hum: Int; let uv: Double; let precip: Double
     let ice: Int   // 0 nessuno, 1 gelo (minima <= 0), 2 rischio ghiaccio
     let slots: [Slot]
+    var cloud: Int = 0; var sun: Double = 0   // nuvolosità media % e ore di sole
 }
 struct Current { let temp: Double; let feels: Double; let code: Int; let wind: Double; let gust: Double; let dir: Double; let hum: Int }
-struct HourPoint: Identifiable { let id: Int; let date: Date; let temp: Double; let rain: Int; let code: Int; var mm: Double = 0 }
+struct HourPoint: Identifiable { let id: Int; let date: Date; let temp: Double; let rain: Int; let code: Int; var mm: Double = 0; var wind: Double = 0; var gust: Double = 0; var hum: Double = 0; var cloud: Double = 0 }
 struct PollenItem: Identifiable { let id: String; let name: String; let value: Double }
 
 func symbol(_ c: Int) -> String {
@@ -70,6 +71,14 @@ func symbol(_ c: Int) -> String {
     case 71...77, 85, 86: return "cloud.snow.fill"
     case 95...99: return "cloud.bolt.rain.fill"
     default: return "cloud.fill"
+    }
+}
+func isDanger(_ c: Int) -> Bool { [45, 48, 56, 57, 66, 67, 95, 96, 99].contains(c) }
+struct WIcon: View {
+    let code: Int
+    var body: some View {
+        if isDanger(code) { Image(systemName: symbol(code)).symbolRenderingMode(.hierarchical).foregroundStyle(Color(red: 1, green: 0.30, blue: 0.28)) }
+        else { Image(systemName: symbol(code)).symbolRenderingMode(.multicolor) }
     }
 }
 func descr(_ c: Int) -> String {
@@ -207,6 +216,10 @@ struct HistDay { let code: Int?; let tmax: Double?; let tmin: Double?; let preci
     @Published var hours: Int = 24
     @Published var imperial: Bool = appImperial { didSet { appImperial = imperial; ud.set(imperial ? "us" : "metric", forKey: "units") } }
     @Published var contentH: CGFloat = 0
+    @Published var hover: Date?          // ora sotto il mouse nei grafici
+    @Published var chartMetric: Int = UserDefaults.standard.integer(forKey: "chartmetric") { didSet { ud.set(chartMetric, forKey: "chartmetric") } }
+    @Published var simple: Bool = UserDefaults.standard.bool(forKey: "simple") { didSet { ud.set(simple, forKey: "simple") } }
+    @Published var altCols: Bool = UserDefaults.standard.bool(forKey: "altcols") { didSet { ud.set(altCols, forKey: "altcols") } }
     @Published var lang: String = appLang { didSet { appLang = lang; ud.set(lang, forKey: "lang") } }
     @Published var mode: Int = 0            // 0 = grafico, 1 = radar, 2 = confronto
     @Published var history: [String: HistDay] = [:]
@@ -362,7 +375,7 @@ struct HistDay { let code: Int?; let tmax: Double?; let tmin: Double?; let preci
 
     func load() async {
         let ll = String(format: "latitude=%.4f&longitude=%.4f", place.lat, place.lon)
-        let f = "https://api.open-meteo.com/v1/forecast?\(ll)&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m,relative_humidity_2m&hourly=temperature_2m,weather_code,precipitation_probability,precipitation,wind_speed_10m,relative_humidity_2m,soil_temperature_0cm&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant,precipitation_sum,sunrise,sunset,uv_index_max&timezone=auto&forecast_days=10"
+        let f = "https://api.open-meteo.com/v1/forecast?\(ll)&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m,relative_humidity_2m&hourly=temperature_2m,weather_code,precipitation_probability,precipitation,wind_speed_10m,relative_humidity_2m,soil_temperature_0cm,wind_gusts_10m,cloud_cover,sunshine_duration&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant,precipitation_sum,sunrise,sunset,uv_index_max,cloud_cover_mean,sunshine_duration&timezone=auto&forecast_days=10"
         let a = "https://air-quality-api.open-meteo.com/v1/air-quality?\(ll)&current=european_aqi,pm2_5,alder_pollen,birch_pollen,grass_pollen,mugwort_pollen,olive_pollen,ragweed_pollen&timezone=auto"
         let requested = place
         var failure: Error?
@@ -425,6 +438,8 @@ struct HistDay { let code: Int?; let tmax: Double?; let tmin: Double?; let preci
         let names = [(L("Notte", "Night"), "0-6"), (L("Mattina", "Morning"), "6-12"), (L("Pomeriggio", "Afternoon"), "12-18"), (L("Sera", "Evening"), "18-24")]
         let nightHours = Array(0..<9) + Array(21..<24)
         var out: [Day] = []
+        let hg = (h["wind_gusts_10m"] as? [Any]) ?? [], hcl = (h["cloud_cover"] as? [Any]) ?? [], hsun = (h["sunshine_duration"] as? [Any]) ?? []
+        let cc = (dd["cloud_cover_mean"] as? [Any]) ?? [], sd = (dd["sunshine_duration"] as? [Any]) ?? []
         for i in t.indices {
             let date = dF.date(from: t[i]) ?? Date()
             let slots: [Slot] = (0..<4).compactMap { k in
@@ -433,7 +448,10 @@ struct HistDay { let code: Int?; let tmax: Double?; let tmin: Double?; let preci
                 let temps = (a..<b).map { D(ht[$0]) }
                 return Slot(id: names[k].0, label: names[k].0, hours: names[k].1, tmin: temps.min() ?? 0, tmax: temps.max() ?? 0,
                             code: Int(D(hc[a + 3])), rain: Int((a..<b).map { D(hp[$0]) }.max() ?? 0),
-                            wind: (a..<b).map { D(hw[$0]) }.max() ?? 0, hum: Int((a..<b).map { D(hh[$0]) }.reduce(0, +) / 6))
+                            wind: (a..<b).map { D(hw[$0]) }.max() ?? 0, hum: Int((a..<b).map { D(hh[$0]) }.reduce(0, +) / 6),
+                            gust: b <= hg.count ? (a..<b).map { D(hg[$0]) }.max() ?? 0 : 0,
+                            cloud: b <= hcl.count ? Int((a..<b).map { D(hcl[$0]) }.reduce(0, +) / 6) : 0,
+                            sun: b <= hsun.count ? (a..<b).map { D(hsun[$0]) }.reduce(0, +) / 3600 : 0)
             }
             var high = false
             for k in nightHours {
@@ -447,10 +465,12 @@ struct HistDay { let code: Int?; let tmax: Double?; let tmin: Double?; let preci
             out.append(Day(id: t[i], wd: wdF.string(from: date).capitalized, dn: dnF.string(from: date), code: Int(D(codes[i])),
                            tmax: D(mx[i]), tmin: tmin, rain: Int(D(pr[i])), wind: D(wm[i]), gust: i < gm.count ? D(gm[i]) : 0, dir: i < wdir.count ? D(wdir[i]) : 0,
                            sunrise: String((sr[i] as? String ?? "").suffix(5)), sunset: String((ss[i] as? String ?? "").suffix(5)),
-                           hum: hum, uv: D(uvs[i]), precip: i < ps.count ? D(ps[i]) : 0, ice: high ? 2 : (tmin <= 0 ? 1 : 0), slots: slots))
+                           hum: hum, uv: D(uvs[i]), precip: i < ps.count ? D(ps[i]) : 0, ice: high ? 2 : (tmin <= 0 ? 1 : 0), slots: slots,
+                           cloud: i < cc.count ? Int(D(cc[i])) : 0, sun: i < sd.count ? D(sd[i]) / 3600 : 0))
         }
         var pts: [HourPoint] = []
-        for (n, s) in htime.enumerated() { if let d = hF.date(from: s), n < ht.count { pts.append(HourPoint(id: n, date: d, temp: D(ht[n]), rain: Int(D(hp[n])), code: Int(D(hc[n])), mm: n < hprec.count ? D(hprec[n]) : 0)) } }
+        for (n, s) in htime.enumerated() { if let d = hF.date(from: s), n < ht.count { pts.append(HourPoint(id: n, date: d, temp: D(ht[n]), rain: Int(D(hp[n])), code: Int(D(hc[n])), mm: n < hprec.count ? D(hprec[n]) : 0,
+            wind: n < hw.count ? D(hw[n]) : 0, gust: n < hg.count ? D(hg[n]) : 0, hum: n < hh.count ? D(hh[n]) : 0, cloud: n < hcl.count ? D(hcl[n]) : 0)) } }
 
         var aq: Int? = nil, pm: Double? = nil, pl: [PollenItem] = []
         if let ad, let aj = try? JSONSerialization.jsonObject(with: ad) as? [String: Any], let ac = aj["current"] as? [String: Any] {
@@ -471,6 +491,43 @@ struct TempScale: ViewModifier {
     let domain: ClosedRange<Double>?
     @ViewBuilder func body(content: Content) -> some View {
         if let domain { content.chartYScale(domain: domain) } else { content }
+    }
+}
+
+// Parametri selezionabili per il grafico in basso
+var chartNames: [String] { [L("Pioggia %", "Rain %"), "\(L("Pioggia", "Rain")) \(prcUnit)", "\(L("Vento", "Wind")) \(spdUnit)", "\(L("Raffiche", "Gusts")) \(spdUnit)", L("Umidità %", "Humidity %"), L("Nuvole %", "Clouds %")] }
+
+// Domattina tra le 7 e le 9: temperatura minima, nebbia, temporale, pioggia e ghiaccio
+@MainActor func tomorrowMorning() -> (text: String, danger: Bool)? {
+    let m = Model.shared
+    var cal = Calendar(identifier: .gregorian); cal.timeZone = m.tz
+    guard m.days.count > 1, let tom = cal.date(byAdding: .day, value: 1, to: Date()) else { return nil }
+    let pts = m.hourly.filter { cal.isDate($0.date, inSameDayAs: tom) && (7...9).contains(cal.component(.hour, from: $0.date)) }
+    guard let tmin = pts.map(\.temp).min() else { return nil }
+    var parts = ["\(tt(tmin))°"]
+    let fog = pts.contains { $0.code == 45 || $0.code == 48 }
+    let storm = pts.contains { $0.code >= 95 }
+    let ice = m.days[1].ice == 2
+    if fog { parts.append(L("nebbia", "fog")) }
+    if storm { parts.append(L("temporale", "thunderstorm")) }
+    else if pts.contains(where: { $0.mm >= 0.1 && $0.rain >= 30 }) { parts.append(L("pioggia", "rain")) }
+    if ice { parts.append(L("possibile ghiaccio", "possible ice")) } else if tmin <= 0 { parts.append(L("gelo", "frost")) }
+    return (parts.joined(separator: " · "), fog || storm || ice)
+}
+
+struct MorningRow: View {
+    @ObservedObject var m = Model.shared
+    var body: some View {
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = m.tz
+        return Group {
+            if cal.component(.hour, from: Date()) >= 14, let t = tomorrowMorning() {
+                HStack(spacing: 6) {
+                    Image(systemName: "sunrise").foregroundStyle(t.danger ? Color.red : Color.orange)
+                    Text("\(L("Domattina 7–9", "Tomorrow 7–9")): \(t.text)").fontWeight(.semibold)
+                        .foregroundStyle(t.danger ? Color(red: 1, green: 0.42, blue: 0.40) : Color.primary)
+                }.font(.system(size: 11).monospacedDigit())
+            }
+        }
     }
 }
 
@@ -512,13 +569,77 @@ struct HourlyChart: View {
         return f.string(from: d).capitalized
     }
 
+    var metric: Int { min(max(m.chartMetric, 0), 5) }
+    var percent: Bool { metric == 0 || metric == 4 || metric == 5 }
+    func value(_ p: HourPoint) -> Double {
+        switch metric {
+        case 1: return prc(p.mm)
+        case 2: return spd(p.wind)
+        case 3: return spd(p.gust)
+        case 4: return p.hum
+        case 5: return p.cloud
+        default: return Double(p.rain)
+        }
+    }
+    var barColor: Color { [Color.blue, .blue, .mint, .orange, .cyan, .gray][metric] }
+    // Percentuali su 0–100; per mm e vento la scala segue i valori, con un minimo per non gonfiare quelli piccoli
+    var top: Double {
+        if percent { return 100 }
+        let hi = pts.map(value).max() ?? 0
+        if metric == 1 { return max(hi, appImperial ? 0.1 : 2) }
+        return (max(hi, 20) / 10).rounded(.up) * 10
+    }
+    func axisText(_ v: Double) -> String {
+        if percent { return "\(Int(v))%" }
+        if metric == 1 { return String(format: appImperial ? "%.2f" : "%.1f", v) }
+        return "\(Int(v.rounded()))"
+    }
+
+    var hovered: HourPoint? {
+        guard let h = m.hover else { return nil }
+        return pts.last { $0.date <= h }
+    }
+    func hoverText(_ p: HourPoint) -> String {
+        let f = DateFormatter(); f.locale = appLocale; f.timeZone = m.tz; f.dateFormat = "EEE d, HH:mm"
+        let v: String
+        switch metric {
+        case 1: v = "\(String(format: prcFmt, prc(p.mm))) \(prcUnit)"
+        case 2, 3: v = "\(metric == 2 ? L("vento", "wind") : L("raffiche", "gusts")) \(Int(value(p).rounded())) \(spdUnit)"
+        case 4: v = "\(L("umidità", "humidity")) \(Int(p.hum))%"
+        case 5: v = "\(L("nuvole", "clouds")) \(Int(p.cloud))%"
+        default: v = "\(L("pioggia", "rain")) \(p.rain)%"
+        }
+        return "\(f.string(from: p.date).capitalized) · \(tt(p.temp))° · \(v)"
+    }
+    func hoverArea(_ proxy: ChartProxy) -> some View {
+        GeometryReader { g in
+            Rectangle().fill(.clear).contentShape(Rectangle())
+                .onContinuousHover { phase in
+                    switch phase {
+                    case .active(let loc):
+                        if m.hover == nil { m.onExpand?() }      // chi sta leggendo non deve vedersi chiudere il pannello
+                        m.hover = proxy.value(atX: loc.x - g[proxy.plotAreaFrame].origin.x, as: Date.self)
+                    case .ended: m.hover = nil
+                    }
+                }
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
                 Picker("", selection: Binding(get: { m.hours }, set: { m.hours = $0; m.onExpand?() })) {
                     Text(L("24 ore", "24 h")).tag(24); Text(L("48 ore", "48 h")).tag(48); Text(L("72 ore", "72 h")).tag(72)
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 200)
-                Spacer()
+                }.pickerStyle(.segmented).labelsHidden().frame(width: 180)
+                Spacer(minLength: 4)
+                Menu {
+                    ForEach(Array(chartNames.enumerated()), id: \.offset) { (i, n) in
+                        Button(i == metric ? "✓ \(n)" : n) { m.onExpand?(); m.chartMetric = i }
+                    }
+                } label: { Text(chartNames[metric]).font(.system(size: 11)) }
+                .controlSize(.small).fixedSize()
+                .help(L("Cosa mostra il grafico in basso", "What the lower chart shows"))
+                Spacer(minLength: 4)
                 if let lo = pts.map(\.temp).min(), let hi = pts.map(\.temp).max() {
                     Text("\(tt(lo))° – \(tt(hi))°").font(.system(size: 10)).foregroundStyle(.secondary)
                 }
@@ -531,9 +652,11 @@ struct HourlyChart: View {
                 ForEach(midnights, id: \.self) { d in
                     RuleMark(x: .value("Giorno", d)).foregroundStyle(.white.opacity(0.5)).lineStyle(StrokeStyle(lineWidth: 1))
                 }
+                if let h = hovered { RuleMark(x: .value("Mouse", h.date)).foregroundStyle(.yellow).lineStyle(StrokeStyle(lineWidth: 1)) }
             }
             .chartXScale(domain: dom)
             .modifier(TempScale(domain: tempDomain))
+            .chartOverlay { hoverArea($0) }
             .chartOverlay { proxy in
                 GeometryReader { g in
                     let frame = g[proxy.plotAreaFrame]
@@ -560,22 +683,25 @@ struct HourlyChart: View {
             .frame(height: 54)
             Divider().padding(.vertical, 6)
             Chart(pts) { p in
-                BarMark(x: .value("Ora", p.date, unit: .hour), y: .value("%", p.rain)).foregroundStyle(.blue)
+                BarMark(x: .value("Ora", p.date, unit: .hour), y: .value("v", value(p))).foregroundStyle(barColor)
                 ForEach(midnights, id: \.self) { d in
                     RuleMark(x: .value("Giorno", d)).foregroundStyle(.white.opacity(0.5)).lineStyle(StrokeStyle(lineWidth: 1))
                 }
-                RuleMark(y: .value("50%", 50)).foregroundStyle(.white.opacity(0.55)).lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                if let h = hovered { RuleMark(x: .value("Mouse", h.date)).foregroundStyle(.yellow).lineStyle(StrokeStyle(lineWidth: 1)) }
+                RuleMark(y: .value("mid", top / 2)).foregroundStyle(.white.opacity(0.55)).lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
             }
-            .chartYScale(domain: 0...100)
+            .chartYScale(domain: 0...top)
+            .chartOverlay { hoverArea($0) }
             .chartXScale(domain: dom)
             .chartXAxis(.hidden)
             .chartYAxis {
-                AxisMarks(position: .trailing, values: [0, 50, 100]) { v in
-                    AxisValueLabel { if let d = v.as(Double.self) { Text("\(Int(d))%").frame(width: 34, alignment: .leading) } }
+                AxisMarks(position: .trailing, values: [0, top / 2, top]) { v in
+                    AxisValueLabel { if let d = v.as(Double.self) { Text(axisText(d)).frame(width: 34, alignment: .leading) } }
                 }
             }
             .frame(height: 26)
-            Text(L("Pioggia %", "Rain %")).font(.system(size: 9)).foregroundStyle(.tertiary)
+            if let h = hovered { Text(hoverText(h)).font(.system(size: 10, weight: .semibold).monospacedDigit()).foregroundStyle(.yellow) }
+            else { Text(chartNames[metric]).font(.system(size: 9)).foregroundStyle(.tertiary).frame(height: 12) }
         }
     }
 }
@@ -706,7 +832,7 @@ struct CompareView: View {
                 }
             } label: {
                 HStack(spacing: 4) {
-                    Text("\(L("Confronto", "Compare")): \(d.wd) \(d.dn)").font(.system(size: 12, weight: .semibold))
+                    Text("\(L("Stesso giorno negli anni scorsi", "Same day in past years")): \(d.wd) \(d.dn)").font(.system(size: 12, weight: .semibold))
                     Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
                 }
             }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
@@ -723,9 +849,9 @@ struct CompareView: View {
                     }.font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
                     GridRow {
                         Image(systemName: "cloud.sun").foregroundStyle(.secondary).gridColumnAlignment(.leading)
-                        Image(systemName: symbol(d.code)).symbolRenderingMode(.multicolor)
+                        WIcon(code: d.code)
                         ForEach(years, id: \.0) { y in
-                            if let c = y.1?.code { Image(systemName: symbol(c)).symbolRenderingMode(.multicolor) } else { Text("–").foregroundStyle(.tertiary) }
+                            if let c = y.1?.code { WIcon(code: c) } else { Text("–").foregroundStyle(.tertiary) }
                         }
                     }.font(.system(size: 15))
                     row("Max \(tempUnit)", tc(d.tmax), years.map { $0.1?.tmax.map(tc) }, "%.0f")
@@ -844,8 +970,53 @@ struct WeatherView: View {
         return (n.0, h > 0 ? L("tra \(h) h \(r) min", "in \(h) h \(r) min") : L("tra \(r) min", "in \(r) min"))
     }
 
+    // Vista semplice: adesso, quando piove e 5 giorni (pioggia, temperature, gelo)
+    @ViewBuilder func simpleView(_ c: Current) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(tt(c.temp))°").font(.system(size: 52, weight: .light))
+                Text(descr(c.code)).font(.system(size: 13, weight: .medium))
+            }
+            Spacer()
+            WIcon(code: c.code).font(.system(size: 44))
+        }
+        let rs = rainSummary()
+        HStack(spacing: 6) {
+            Image(systemName: rs.1 ? "cloud.rain.fill" : "sun.max.fill").symbolRenderingMode(.multicolor)
+            Text(rs.0)
+        }.font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
+        MorningRow()
+        Divider()
+        HStack(spacing: 6) {
+            Image(systemName: "calendar").frame(width: 70, alignment: .leading)
+            Image(systemName: "cloud.sun").frame(width: 30)
+            Image(systemName: "drop.fill").foregroundStyle(.blue).frame(width: 50, alignment: .trailing)
+            Text(prcUnit).frame(width: 60, alignment: .trailing)
+            Spacer(minLength: 0)
+            Text(L("Gelo", "Frost")).frame(width: 34)
+            Text("Min").frame(width: 36, alignment: .trailing)
+            Text("Max").frame(width: 36, alignment: .trailing)
+        }.font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+        ForEach(m.days.prefix(5)) { d in
+            HStack(spacing: 6) {
+                Text("\(d.wd) \(d.dn)").fontWeight(.medium).foregroundStyle(holidayName(d.id) != nil ? holidayBlue : .primary).frame(width: 70, alignment: .leading)
+                WIcon(code: d.code).frame(width: 30)
+                Text("\(d.rain)%").foregroundStyle(.blue).frame(width: 50, alignment: .trailing)
+                Text(d.precip > 0 ? String(format: prcFmt, prc(d.precip)) : "–").foregroundStyle(d.precip > 0 ? .primary : .tertiary).frame(width: 60, alignment: .trailing)
+                Spacer(minLength: 0)
+                Group {
+                    if d.ice > 0 { Image(systemName: "snowflake").foregroundStyle(d.ice == 2 ? Color.orange : Color.cyan) }
+                    else { Color.clear }
+                }.frame(width: 34, height: 14)
+                Text("\(tt(d.tmin))°").foregroundStyle(.secondary).frame(width: 36, alignment: .trailing)
+                Text("\(tt(d.tmax))°").fontWeight(.semibold).frame(width: 36, alignment: .trailing)
+            }.font(.system(size: 13).monospacedDigit()).padding(.vertical, 2)
+        }
+    }
+
     var content: some View {
         VStack(alignment: .leading, spacing: 8) {
+            HStack {
             Menu {
                 ForEach(m.places, id: \.name) { p in
                     Button(p == m.place ? "✓ \(placeLabel(p))" : placeLabel(p)) { m.onExpand?(); m.setPlace(p); m.onPlaceChange?() }
@@ -861,7 +1032,15 @@ struct WeatherView: View {
                 }.foregroundStyle(.secondary)
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            if let c = m.current {
+                Spacer()
+                Button { m.open = nil; m.simple.toggle() } label: {
+                    Label(m.simple ? L("Completa", "Full") : L("Semplice", "Simple"), systemImage: m.simple ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
+                        .font(.system(size: 10, weight: .medium))
+                }.controlSize(.small)
+            }
+            if m.simple, let c = m.current {
+                simpleView(c)
+            } else if let c = m.current {
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .lastTextBaseline, spacing: 8) {
@@ -892,10 +1071,10 @@ struct WeatherView: View {
                     Spacer()
                     VStack(alignment: .trailing, spacing: 4) {
                         HStack(spacing: 6) {
-                            Image(systemName: symbol(c.code)).symbolRenderingMode(.multicolor).font(.system(size: 44))
+                            WIcon(code: c.code).font(.system(size: 44))
                             if let nc = nextChange(c.code) {
                                 Image(systemName: "arrow.right").font(.system(size: 12, weight: .bold)).foregroundStyle(.secondary)
-                                Image(systemName: symbol(nc.code)).symbolRenderingMode(.multicolor).font(.system(size: 28))
+                                WIcon(code: nc.code).font(.system(size: 28))
                             }
                         }
                         if let nc = nextChange(c.code) {
@@ -933,6 +1112,7 @@ struct WeatherView: View {
                     Image(systemName: rs.1 ? "cloud.rain.fill" : "sun.max.fill").symbolRenderingMode(.multicolor)
                     Text(rs.0)
                 }.font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
+                MorningRow()
                 if !m.pollen.isEmpty {
                     HStack(spacing: 6) {
                         Image(systemName: "allergens").foregroundStyle(.yellow)
@@ -946,12 +1126,19 @@ struct WeatherView: View {
                 Divider()
                 let now = Date().addingTimeInterval(-3600)
                 let next = Array(m.hourly.filter { $0.date >= now }.prefix(m.hours + 1))
+                HStack {
                 Picker("", selection: Binding(get: { m.mode }, set: { v in
                     m.mode = v; m.onExpand?()
                     if v == 1 { Task { await m.loadRadar() } }
                     if v == 2 { Task { await m.loadHistory() } }
-                })) { Text(L("Grafico", "Chart")).tag(0); Text("Radar").tag(1); Text(L("Confronto", "Compare")).tag(2) }
+                })) { Text(L("Prossime ore", "Next hours")).tag(0); Text(L("Radar pioggia", "Rain radar")).tag(1); Text(L("Storico", "History")).tag(2) }
                     .pickerStyle(.segmented).labelsHidden().frame(width: 270)
+                    Spacer()
+                    Button { withAnimation(.easeInOut(duration: 0.15)) { m.altCols.toggle() } } label: {
+                        Label(L("Colonne", "Columns"), systemImage: "arrow.left.arrow.right").font(.system(size: 10, weight: .medium))
+                    }.controlSize(.small)
+                    .help(L("Cambia i dati della tabella: vento/umidità/temperatura ⇄ raffiche/nuvolosità/sole", "Switch table data: wind/humidity/temperature ⇄ gusts/cloud cover/sun"))
+                }
                 Spacer().frame(height: 2)
                 if m.mode == 1 { RadarView() }
                 else if m.mode == 2 { CompareView() }
@@ -963,10 +1150,16 @@ struct WeatherView: View {
                     Image(systemName: "calendar").frame(width: 48, alignment: .leading)
                     Image(systemName: "cloud.sun").frame(width: 24)
                     Image(systemName: "drop.fill").foregroundStyle(.blue).frame(width: 40, alignment: .leading)
-                    Image(systemName: "wind").foregroundStyle(.secondary).frame(width: 36, alignment: .leading)
-                    Image(systemName: "humidity.fill").foregroundStyle(.cyan).frame(width: 40, alignment: .leading)
+                    if m.altCols {
+                        Image(systemName: "wind").foregroundStyle(.orange).frame(width: 36, alignment: .leading)
+                        Image(systemName: "cloud.fill").foregroundStyle(.secondary).frame(width: 40, alignment: .leading)
+                    } else {
+                        Image(systemName: "wind").foregroundStyle(.secondary).frame(width: 36, alignment: .leading)
+                        Image(systemName: "humidity.fill").foregroundStyle(.cyan).frame(width: 40, alignment: .leading)
+                    }
                     Text(L("Gelo", "Frost")).font(.system(size: 9)).frame(width: 30, alignment: .leading)
-                    Image(systemName: "thermometer.medium").frame(maxWidth: .infinity)
+                    if m.altCols { Image(systemName: "sun.max.fill").foregroundStyle(.yellow).frame(maxWidth: .infinity) }
+                    else { Image(systemName: "thermometer.medium").frame(maxWidth: .infinity) }
                     Text("Min").frame(width: 30, alignment: .trailing)
                     Text("Max").frame(width: 30, alignment: .trailing)
                     Color.clear.frame(width: 14, height: 1)
@@ -979,20 +1172,26 @@ struct WeatherView: View {
                                 Text(d.wd).frame(width: 27, alignment: .leading).foregroundStyle(holidayName(d.id) != nil ? holidayBlue : .primary)
                                 Text(d.dn).frame(width: 18, alignment: .leading).foregroundStyle(holidayName(d.id) != nil ? holidayBlue : .secondary)
                             }.frame(width: 48, alignment: .leading).font(.system(size: 12, weight: .medium).monospacedDigit())
-                            Image(systemName: symbol(d.code)).symbolRenderingMode(.multicolor).frame(width: 24)
+                            WIcon(code: d.code).frame(width: 24)
                             Text("\(d.rain)%").foregroundStyle(.blue).frame(width: 40, alignment: .leading)
-                            HStack(spacing: 2) {
-                                Text("\(Int(d.wind.rounded()))").frame(width: 20, alignment: .leading)
-                                Image(systemName: "arrow.up").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
-                                    .rotationEffect(.degrees(d.dir + 180))
-                            }.frame(width: 36, alignment: .leading)
-                            Text("\(d.hum)%").frame(width: 40, alignment: .leading)
+                            if m.altCols {
+                                Text("\(spdI(d.gust))").frame(width: 36, alignment: .leading)
+                                Text("\(d.cloud)%").frame(width: 40, alignment: .leading)
+                            } else {
+                                HStack(spacing: 2) {
+                                    Text("\(spdI(d.wind))").frame(width: 20, alignment: .leading)
+                                    Image(systemName: "arrow.up").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
+                                        .rotationEffect(.degrees(d.dir + 180))
+                                }.frame(width: 36, alignment: .leading)
+                                Text("\(d.hum)%").frame(width: 40, alignment: .leading)
+                            }
                             Group {
                                 if d.ice == 2 { Image(systemName: "snowflake").foregroundStyle(.orange) }
                                 else if d.ice == 1 { Image(systemName: "snowflake").foregroundStyle(.cyan) }
                                 else { Color.clear }
                             }.frame(width: 30, height: 14, alignment: .leading)
-                            TempBar(tmin: d.tmin, tmax: d.tmax, gmin: gmin, gmax: gmax).frame(maxWidth: .infinity).padding(.horizontal, 6)
+                            if m.altCols { Text(String(format: "%.1f h", d.sun)).lineLimit(1).foregroundStyle(d.sun < 0.5 ? .tertiary : .primary).frame(maxWidth: .infinity) }
+                            else { TempBar(tmin: d.tmin, tmax: d.tmax, gmin: gmin, gmax: gmax).frame(maxWidth: .infinity).padding(.horizontal, 6) }
                             Text("\(tt(d.tmin))°").foregroundStyle(.secondary).frame(width: 30, alignment: .trailing)
                             Text("\(tt(d.tmax))°").fontWeight(.semibold).frame(width: 30, alignment: .trailing)
                             trend(i > 0 ? d.tmax - m.days[i - 1].tmax : nil)
@@ -1023,21 +1222,30 @@ struct WeatherView: View {
                                 }
                                 Text(L("Vento da \(compass(d.dir)) · raffiche fino a \(spdI(d.gust)) \(spdUnit)", "Wind from \(compass(d.dir)) · gusts up to \(spdI(d.gust)) \(spdUnit)"))
                                     .font(.system(size: 11)).foregroundStyle(.secondary).padding(.bottom, 4)
+                                // Stesse colonne (e stessa spaziatura) delle righe giornaliere
                                 ForEach(Array(d.slots.enumerated()), id: \.element.id) { (k, sl) in
-                                    HStack(spacing: 2) {
-                                        Text(sl.label).frame(width: 70, alignment: .leading)
-                                        Text(sl.hours).foregroundStyle(.tertiary).frame(width: 42, alignment: .leading)
-                                        Image(systemName: symbol(sl.code)).symbolRenderingMode(.multicolor).frame(width: 24)
-                                        Text("\(sl.rain)%").foregroundStyle(.blue).frame(width: 38, alignment: .leading)
-                                        Image(systemName: "wind").foregroundStyle(.secondary).frame(width: 16)
-                                        Text("\(Int(sl.wind.rounded()))").frame(width: 20, alignment: .leading)
-                                        Image(systemName: "humidity.fill").foregroundStyle(.cyan).frame(width: 16)
-                                        Text("\(sl.hum)%").frame(width: 36, alignment: .leading)
-                                        Spacer(minLength: 0)
-                                        Text("\(tt(sl.tmin))°").foregroundStyle(sl.tmin <= 0 ? Color.cyan : Color.secondary).frame(width: 32, alignment: .trailing)
-                                        Text("\(tt(sl.tmax))°").fontWeight(.semibold).frame(width: 32, alignment: .trailing)
+                                    HStack(spacing: 3) {
+                                        Text([L("Notte", "Night"), L("Matt.", "Morn."), L("Pom.", "Aft."), L("Sera", "Eve.")][min(k, 3)])
+                                            .frame(width: 48, alignment: .leading).help("\(sl.label) \(sl.hours)")
+                                        WIcon(code: sl.code).frame(width: 24)
+                                        Text("\(sl.rain)%").foregroundStyle(.blue).frame(width: 40, alignment: .leading)
+                                        if m.altCols {
+                                            Text("\(spdI(sl.gust))").frame(width: 36, alignment: .leading)
+                                            Text("\(sl.cloud)%").frame(width: 40, alignment: .leading)
+                                        } else {
+                                            Text("\(spdI(sl.wind))").frame(width: 36, alignment: .leading)
+                                            Text("\(sl.hum)%").frame(width: 40, alignment: .leading)
+                                        }
+                                        Group {
+                                            if sl.tmin <= 0 { Image(systemName: "snowflake").foregroundStyle(.cyan) }
+                                            else { Color.clear }
+                                        }.frame(width: 30, height: 14, alignment: .leading)
+                                        if m.altCols { Text(String(format: "%.1f h", sl.sun)).lineLimit(1).foregroundStyle(sl.sun < 0.5 ? .tertiary : .primary).frame(maxWidth: .infinity) }
+                                        else { TempBar(tmin: sl.tmin, tmax: sl.tmax, gmin: gmin, gmax: gmax).frame(maxWidth: .infinity).padding(.horizontal, 6) }
+                                        Text("\(tt(sl.tmin))°").foregroundStyle(sl.tmin <= 0 ? Color.cyan : Color.secondary).frame(width: 30, alignment: .trailing)
+                                        Text("\(tt(sl.tmax))°").fontWeight(.semibold).frame(width: 30, alignment: .trailing)
                                         trend(k > 0 ? sl.tmax - d.slots[k - 1].tmax : nil)
-                                    }.lineLimit(1).font(.system(size: 12.5).monospacedDigit())
+                                    }.lineLimit(1).font(.system(size: 12).monospacedDigit())
                                 }
                             }
                             .padding(.horizontal, 6).padding(.vertical, 12).frame(maxWidth: .infinity)
@@ -1111,6 +1319,9 @@ struct ContentHeightKey: PreferenceKey {
         let args = CommandLine.arguments
         if args.contains("--radar") { Model.shared.mode = 1 }
         if args.contains("--compare") { Model.shared.mode = 2 }
+        if args.contains("--hover") {           // prova: simula il mouse sul grafico, 8 ore avanti
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { Model.shared.hover = Date().addingTimeInterval(8 * 3600) }
+        }
         if args.contains("--fakerain") {       // prova: pioggia tra 3 e 6 ore da adesso
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
                 let m = Model.shared, now = Date()
@@ -1169,6 +1380,7 @@ struct ContentHeightKey: PreferenceKey {
         guard ud.string(forKey: "lastNotice") != key else { return }
         let t = m.days[1], today = m.days[0]
         var parts: [String] = []
+        if let tm = tomorrowMorning(), tm.danger { parts.append(L("alle 7–9: \(tm.text)", "at 7–9: \(tm.text)")) }
         if t.ice == 2 { parts.append(L("rischio ghiaccio (min \(tt(t.tmin))°)", "ice risk (low \(tt(t.tmin))°)")) }
         else if t.ice == 1 { parts.append(L("gelo (min \(tt(t.tmin))°)", "frost (low \(tt(t.tmin))°)")) }
         if t.rain >= 60 { parts.append(L("pioggia \(t.rain)%", "rain \(t.rain)%")) }
