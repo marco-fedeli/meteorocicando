@@ -77,7 +77,7 @@ func isDanger(_ c: Int) -> Bool { [45, 48, 56, 57, 66, 67, 95, 96, 99].contains(
 struct WIcon: View {
     let code: Int
     var body: some View {
-        if isDanger(code) { Image(systemName: symbol(code)).symbolRenderingMode(.hierarchical).foregroundStyle(Color(red: 1, green: 0.30, blue: 0.28)) }
+        if isDanger(code) { Image(systemName: symbol(code)).symbolRenderingMode(.hierarchical).foregroundStyle(code == 45 || code == 48 ? Color(red: 1, green: 0.70, blue: 0.20) : Color(red: 1, green: 0.30, blue: 0.28)) }   // nebbia ambra, temporale e gelo rossi
         else { Image(systemName: symbol(code)).symbolRenderingMode(.multicolor) }
     }
 }
@@ -218,6 +218,7 @@ struct HistDay { let code: Int?; let tmax: Double?; let tmin: Double?; let preci
     @Published var contentH: CGFloat = 0
     @Published var hover: Date?          // ora sotto il mouse nei grafici
     @Published var chartMetric: Int = UserDefaults.standard.integer(forKey: "chartmetric") { didSet { ud.set(chartMetric, forKey: "chartmetric") } }
+    @Published var chartMetric2: Int = UserDefaults.standard.object(forKey: "chartmetric2") as? Int ?? -1 { didSet { ud.set(chartMetric2, forKey: "chartmetric2") } }   // -1 = nessun secondo grafico
     @Published var simple: Bool = UserDefaults.standard.bool(forKey: "simple") { didSet { ud.set(simple, forKey: "simple") } }
     @Published var altCols: Bool = UserDefaults.standard.bool(forKey: "altcols") { didSet { ud.set(altCols, forKey: "altcols") } }
     @Published var lang: String = appLang { didSet { appLang = lang; ud.set(lang, forKey: "lang") } }
@@ -498,7 +499,7 @@ struct TempScale: ViewModifier {
 var chartNames: [String] { [L("Pioggia %", "Rain %"), "\(L("Pioggia", "Rain")) \(prcUnit)", "\(L("Vento", "Wind")) \(spdUnit)", "\(L("Raffiche", "Gusts")) \(spdUnit)", L("Umidità %", "Humidity %"), L("Nuvole %", "Clouds %")] }
 
 // Domattina tra le 7 e le 9: temperatura minima, nebbia, temporale, pioggia e ghiaccio
-@MainActor func tomorrowMorning() -> (text: String, danger: Bool)? {
+@MainActor func tomorrowMorning() -> (text: String, danger: Bool, severe: Bool)? {
     let m = Model.shared
     var cal = Calendar(identifier: .gregorian); cal.timeZone = m.tz
     guard m.days.count > 1, let tom = cal.date(byAdding: .day, value: 1, to: Date()) else { return nil }
@@ -512,7 +513,7 @@ var chartNames: [String] { [L("Pioggia %", "Rain %"), "\(L("Pioggia", "Rain")) \
     if storm { parts.append(L("temporale", "thunderstorm")) }
     else if pts.contains(where: { $0.mm >= 0.1 && $0.rain >= 30 }) { parts.append(L("pioggia", "rain")) }
     if ice { parts.append(L("possibile ghiaccio", "possible ice")) } else if tmin <= 0 { parts.append(L("gelo", "frost")) }
-    return (parts.joined(separator: " · "), fog || storm || ice)
+    return (parts.joined(separator: " · "), fog || storm || ice, storm || ice)
 }
 
 struct MorningRow: View {
@@ -522,9 +523,9 @@ struct MorningRow: View {
         return Group {
             if cal.component(.hour, from: Date()) >= 14, let t = tomorrowMorning() {
                 HStack(spacing: 6) {
-                    Image(systemName: "sunrise").foregroundStyle(t.danger ? Color.red : Color.orange)
+                    Image(systemName: "sunrise").foregroundStyle(t.severe ? Color.red : Color.orange)
                     Text("\(L("Domattina 7–9", "Tomorrow 7–9")): \(t.text)").fontWeight(.semibold)
-                        .foregroundStyle(t.danger ? Color(red: 1, green: 0.42, blue: 0.40) : Color.primary)
+                        .foregroundStyle(t.severe ? Color(red: 1, green: 0.42, blue: 0.40) : (t.danger ? Color(red: 1, green: 0.70, blue: 0.20) : Color.primary))
                 }.font(.system(size: 11).monospacedDigit())
             }
         }
@@ -569,10 +570,9 @@ struct HourlyChart: View {
         return f.string(from: d).capitalized
     }
 
-    var metric: Int { min(max(m.chartMetric, 0), 5) }
-    var percent: Bool { metric == 0 || metric == 4 || metric == 5 }
-    func value(_ p: HourPoint) -> Double {
-        switch metric {
+    func clamp(_ k: Int) -> Int { min(max(k, 0), 5) }
+    func value(_ p: HourPoint, _ k: Int) -> Double {
+        switch k {
         case 1: return prc(p.mm)
         case 2: return spd(p.wind)
         case 3: return spd(p.gust)
@@ -581,17 +581,20 @@ struct HourlyChart: View {
         default: return Double(p.rain)
         }
     }
-    var barColor: Color { [Color.blue, .blue, .mint, .orange, .cyan, .gray][metric] }
+    func percent(_ k: Int) -> Bool { k == 0 || k == 4 || k == 5 }
+    func barColor(_ k: Int) -> Color { [Color.blue, .blue, .mint, .orange, .cyan, .gray][k] }
     // Percentuali su 0–100; per mm e vento la scala segue i valori, con un minimo per non gonfiare quelli piccoli
-    var top: Double {
-        if percent { return 100 }
-        let hi = pts.map(value).max() ?? 0
-        if metric == 1 { return max(hi, appImperial ? 0.1 : 2) }
+    func top(_ k: Int) -> Double {
+        if percent(k) { return 100 }
+        var hi = pts.map { value($0, k) }.max() ?? 0
+        let shown = [clamp(m.chartMetric), m.chartMetric2 < 0 ? -1 : clamp(m.chartMetric2)]
+        if (k == 2 || k == 3) && shown.contains(2) && shown.contains(3) { hi = pts.map { value($0, 3) }.max() ?? hi }
+        if k == 1 { return max(hi, appImperial ? 0.1 : 2) }
         return (max(hi, 20) / 10).rounded(.up) * 10
     }
-    func axisText(_ v: Double) -> String {
-        if percent { return "\(Int(v))%" }
-        if metric == 1 { return String(format: appImperial ? "%.2f" : "%.1f", v) }
+    func axisText(_ v: Double, _ k: Int) -> String {
+        if percent(k) { return "\(Int(v))%" }
+        if k == 1 { return String(format: appImperial ? "%.2f" : "%.1f", v) }
         return "\(Int(v.rounded()))"
     }
 
@@ -599,17 +602,20 @@ struct HourlyChart: View {
         guard let h = m.hover else { return nil }
         return pts.last { $0.date <= h }
     }
-    func hoverText(_ p: HourPoint) -> String {
+    func hourLabel(_ d: Date) -> String {
         let f = DateFormatter(); f.locale = appLocale; f.timeZone = m.tz; f.dateFormat = "EEE d, HH:mm"
+        return f.string(from: d).capitalized
+    }
+    func hoverText(_ p: HourPoint, _ k: Int) -> String {
         let v: String
-        switch metric {
+        switch k {
         case 1: v = "\(String(format: prcFmt, prc(p.mm))) \(prcUnit)"
-        case 2, 3: v = "\(metric == 2 ? L("vento", "wind") : L("raffiche", "gusts")) \(Int(value(p).rounded())) \(spdUnit)"
-        case 4: v = "\(L("umidità", "humidity")) \(Int(p.hum))%"
-        case 5: v = "\(L("nuvole", "clouds")) \(Int(p.cloud))%"
-        default: v = "\(L("pioggia", "rain")) \(p.rain)%"
+        case 2, 3: v = "\(Int(value(p, k).rounded())) \(spdUnit)"
+        case 4: v = "\(Int(p.hum))%"
+        case 5: v = "\(Int(p.cloud))%"
+        default: v = "\(p.rain)%"
         }
-        return "\(f.string(from: p.date).capitalized) · \(tt(p.temp))° · \(v)"
+        return v
     }
     func hoverArea(_ proxy: ChartProxy) -> some View {
         GeometryReader { g in
@@ -631,16 +637,10 @@ struct HourlyChart: View {
                 Picker("", selection: Binding(get: { m.hours }, set: { m.hours = $0; m.onExpand?() })) {
                     Text(L("24 ore", "24 h")).tag(24); Text(L("48 ore", "48 h")).tag(48); Text(L("72 ore", "72 h")).tag(72)
                 }.pickerStyle(.segmented).labelsHidden().frame(width: 180)
-                Spacer(minLength: 4)
-                Menu {
-                    ForEach(Array(chartNames.enumerated()), id: \.offset) { (i, n) in
-                        Button(i == metric ? "✓ \(n)" : n) { m.onExpand?(); m.chartMetric = i }
-                    }
-                } label: { Text(chartNames[metric]).font(.system(size: 11)) }
-                .controlSize(.small).fixedSize()
-                .help(L("Cosa mostra il grafico in basso", "What the lower chart shows"))
-                Spacer(minLength: 4)
-                if let lo = pts.map(\.temp).min(), let hi = pts.map(\.temp).max() {
+                Spacer()
+                if let h = hovered {
+                    Text("\(hourLabel(h.date)) · \(tt(h.temp))°").font(.system(size: 11, weight: .semibold).monospacedDigit()).foregroundStyle(.yellow).lineLimit(1)
+                } else if let lo = pts.map(\.temp).min(), let hi = pts.map(\.temp).max() {
                     Text("\(tt(lo))° – \(tt(hi))°").font(.system(size: 10)).foregroundStyle(.secondary)
                 }
             }
@@ -681,31 +681,57 @@ struct HourlyChart: View {
                 }
             }
             .frame(height: 54)
-            Divider().padding(.vertical, 6)
-            Chart(pts) { p in
-                BarMark(x: .value("Ora", p.date, unit: .hour), y: .value("v", value(p))).foregroundStyle(barColor)
-                ForEach(midnights, id: \.self) { d in
-                    RuleMark(x: .value("Giorno", d)).foregroundStyle(.white.opacity(0.5)).lineStyle(StrokeStyle(lineWidth: 1))
-                }
-                if let h = hovered { RuleMark(x: .value("Mouse", h.date)).foregroundStyle(.yellow).lineStyle(StrokeStyle(lineWidth: 1)) }
-                RuleMark(y: .value("mid", top / 2)).foregroundStyle(.white.opacity(0.55)).lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            Divider().padding(.vertical, 4)
+            lowerChart(clamp(m.chartMetric), second: false)
+            if m.chartMetric2 >= 0 {
+                Divider().padding(.vertical, 4)
+                // mai due grafici uguali, anche con una scelta salvata in precedenza
+                lowerChart(clamp(m.chartMetric2) == clamp(m.chartMetric) ? (clamp(m.chartMetric) == 5 ? 0 : 5) : clamp(m.chartMetric2), second: true)
             }
-            .chartYScale(domain: 0...top)
-            .chartOverlay { hoverArea($0) }
-            .chartXScale(domain: dom)
-            .chartXAxis(.hidden)
-            .chartYAxis {
-                AxisMarks(position: .trailing, values: [0, top / 2, top]) { v in
-                    AxisValueLabel { if let d = v.as(Double.self) { Text(axisText(d)).frame(width: 34, alignment: .leading) } }
-                }
-            }
-            .frame(height: 26)
-            // Altezza fissa: se cambiasse al passaggio del mouse il pannello si ridimensionerebbe (scatto)
-            Group {
-                if let h = hovered { Text(hoverText(h)).font(.system(size: 10, weight: .semibold).monospacedDigit()).foregroundStyle(.yellow) }
-                else { Text(chartNames[metric]).font(.system(size: 9)).foregroundStyle(.tertiary) }
-            }.lineLimit(1).frame(height: 14)
         }
+    }
+
+    // Grafico a barre con il suo menu; il secondo si aggiunge con "+ Confronta" e si chiude con la ×
+    @ViewBuilder func lowerChart(_ k: Int, second: Bool) -> some View {
+        // Riga ad altezza fissa: se cambiasse al passaggio del mouse il pannello si ridimensionerebbe (scatto)
+        HStack(spacing: 6) {
+            Menu {
+                // la grandezza già mostrata nell'altro grafico non compare nell'elenco
+                let other = second ? clamp(m.chartMetric) : (m.chartMetric2 < 0 ? -1 : clamp(m.chartMetric2))
+                ForEach(Array(chartNames.enumerated()).filter { $0.offset != other }, id: \.offset) { (i, n) in
+                    Button(i == k ? "✓ \(n)" : n) { m.onExpand?(); if second { m.chartMetric2 = i } else { m.chartMetric = i } }
+                }
+            } label: { Text(chartNames[k]).font(.system(size: 11)) }
+            .controlSize(.small).fixedSize()
+            .frame(width: 122, alignment: .leading)   // larghezza uguale: i valori dei due grafici restano in colonna
+            if let h = hovered { Text(hoverText(h, k)).font(.system(size: 10, weight: .semibold).monospacedDigit()).foregroundStyle(.yellow).lineLimit(1) }
+            Spacer(minLength: 0)
+            if second {
+                Button { m.onExpand?(); m.chartMetric2 = -1 } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(.secondary) }
+                    .buttonStyle(.plain).help(L("Chiudi il confronto", "Close comparison"))
+            } else if m.chartMetric2 < 0 {
+                Button { m.onExpand?(); m.chartMetric2 = k == 5 ? 0 : 5 } label: { Label(L("Confronta", "Compare"), systemImage: "plus").font(.system(size: 10, weight: .medium)) }
+                    .controlSize(.small).help(L("Aggiunge un secondo grafico", "Adds a second chart"))
+            }
+        }.frame(height: 20)
+        Chart(pts) { p in
+            BarMark(x: .value("Ora", p.date, unit: .hour), y: .value("v", value(p, k))).foregroundStyle(barColor(k))
+            ForEach(midnights, id: \.self) { d in
+                RuleMark(x: .value("Giorno", d)).foregroundStyle(.white.opacity(0.5)).lineStyle(StrokeStyle(lineWidth: 1))
+            }
+            if let h = hovered { RuleMark(x: .value("Mouse", h.date)).foregroundStyle(.yellow).lineStyle(StrokeStyle(lineWidth: 1)) }
+            RuleMark(y: .value("mid", top(k) / 2)).foregroundStyle(.white.opacity(0.55)).lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+        }
+        .chartYScale(domain: 0...top(k))
+        .chartOverlay { hoverArea($0) }
+        .chartXScale(domain: dom)
+        .chartXAxis(.hidden)
+        .chartYAxis {
+            AxisMarks(position: .trailing, values: [0, top(k) / 2, top(k)]) { v in
+                AxisValueLabel { if let d = v.as(Double.self) { Text(axisText(d, k)).frame(width: 34, alignment: .leading) } }
+            }
+        }
+        .frame(height: 30)
     }
 }
 
@@ -981,7 +1007,19 @@ struct WeatherView: View {
                 Text(descr(c.code)).font(.system(size: 13, weight: .medium))
             }
             Spacer()
-            WIcon(code: c.code).font(.system(size: 44))
+            VStack(alignment: .trailing, spacing: 4) {
+                HStack(spacing: 6) {
+                    WIcon(code: c.code).font(.system(size: 44))
+                    if let nc = nextChange(c.code) {
+                        Image(systemName: "arrow.right").font(.system(size: 12, weight: .bold)).foregroundStyle(.secondary)
+                        WIcon(code: nc.code).font(.system(size: 28))
+                    }
+                }
+                if let nc = nextChange(c.code) {
+                    Text("\(descr(nc.code)) \(nc.label)").font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.trailing).lineLimit(2).frame(maxWidth: 140, alignment: .trailing)
+                }
+            }
         }
         let rs = rainSummary()
         HStack(spacing: 6) {
@@ -1025,7 +1063,7 @@ struct WeatherView: View {
                     Button(p == m.place ? "✓ \(placeLabel(p))" : placeLabel(p)) { m.onExpand?(); m.setPlace(p); m.onPlaceChange?() }
                 }
                 Divider()
-                Button(L("Aggiungi città…", "Add city…")) { m.onAddCity?() }
+                Button(L("Gestisci città…", "Manage cities…")) { m.onAddCity?() }
             } label: {
                 HStack(spacing: 4) {
                     (Text(m.place.name).font(.system(size: 13, weight: .semibold))
@@ -1279,6 +1317,9 @@ struct WeatherView: View {
         }
         .onPreferenceChange(ContentHeightKey.self) { h in DispatchQueue.main.async { if abs(m.contentH - h) > 0.5 { m.contentH = h } } }
         .frame(width: 396, height: m.contentH > 0 ? min(m.contentH, maxH) : nil)
+        // Sfondo pieno: con quello traslucido di macOS, sopra una finestra bianca il testo chiaro spariva
+        .background(Color(red: 0.12, green: 0.12, blue: 0.13))
+        .environment(\.colorScheme, .dark)
     }
 }
 struct ContentHeightKey: PreferenceKey {
@@ -1288,7 +1329,117 @@ struct ContentHeightKey: PreferenceKey {
 
 // MARK: - App
 
+// Ricerca (con scelta tra città omonime) ed elenco delle città salvate
+@MainActor final class CityModel: ObservableObject {
+    static let shared = CityModel()
+    @Published var query = "" { didSet { if query != oldValue { search() } } }
+    @Published var results: [Place] = []
+    @Published var status = ""
+    var onChange: (() -> Void)?
+    private var task: Task<Void, Never>?
+
+    nonisolated static func lookup(_ q: String, count: Int) async -> [Place]? {
+        guard let enc = q.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+              let u = await URL(string: "https://geocoding-api.open-meteo.com/v1/search?name=\(enc)&count=\(count)&language=\(appLang)&format=json"),
+              let data = try? await URLSession.shared.data(from: u).0,
+              let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return ((j["results"] as? [[String: Any]]) ?? []).compactMap { r in
+            guard let name = r["name"] as? String, let lat = r["latitude"] as? Double, let lon = r["longitude"] as? Double else { return nil }
+            let cc = r["country_code"] as? String
+            var area = (cc == "IT" ? r["admin2"] : r["admin1"]) as? String ?? (r["admin1"] as? String)
+            for p in ["Provincia di ", "Provincia del ", "Provincia dell'", "Città metropolitana di ", "Province of ", "Metropolitan City of "] { if area?.hasPrefix(p) == true { area = String(area!.dropFirst(p.count)) } }
+            return Place(name: name, lat: lat, lon: lon, area: area, cc: cc)
+        }
+    }
+    /// Le città salvate con le versioni precedenti non hanno provincia e paese: li cerca per nome e posizione
+    func fillMissing() {
+        Task { @MainActor in
+            let m = Model.shared
+            for p in m.places where p.cc == nil {
+                guard let found = await Self.lookup(p.name, count: 10),
+                      let f = found.first(where: { abs($0.lat - p.lat) < 0.05 && abs($0.lon - p.lon) < 0.05 }) else { continue }
+                var new = p; new.area = f.area; new.cc = f.cc
+                m.places = m.places.map { $0 == p ? new : $0 }
+                if m.place == p { m.place = new; UserDefaults.standard.set(try? JSONEncoder().encode(new), forKey: "place") }
+                objectWillChange.send()
+            }
+        }
+    }
+
+    func search() {
+        task?.cancel(); results = []; status = ""
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard q.count >= 2 else { return }
+        status = L("Cerco…", "Searching…")
+        task = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 300_000_000)      // aspetta che si smetta di scrivere
+            if Task.isCancelled { return }
+            let found = await Self.lookup(q, count: 6)
+            if Task.isCancelled { return }
+            guard let found else { status = L("Ricerca non riuscita: controlla la connessione.", "Search failed: check your connection."); return }
+            results = found
+            status = found.isEmpty ? L("Nessuna città trovata.", "No city found.") : ""
+        }
+    }
+    func select(_ p: Place) {
+        Model.shared.setPlace(p); query = ""; objectWillChange.send(); onChange?()
+    }
+    func remove(_ p: Place) {
+        let m = Model.shared
+        guard m.places.count > 1 else { return }
+        let rest = m.places.filter { $0 != p }
+        if m.place == p, let first = rest.first { m.setPlace(first) }
+        m.places = rest
+        objectWillChange.send(); onChange?()
+    }
+}
+
+struct CitiesView: View {
+    @ObservedObject var cm = CityModel.shared
+    @ObservedObject var m = Model.shared
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L("Aggiungi una città", "Add a city")).font(.headline)
+            TextField(L("Scrivi le prime lettere…", "Start typing…"), text: $cm.query).textFieldStyle(.roundedBorder)
+            ForEach(Array(cm.results.enumerated()), id: \.offset) { (_, p) in
+                Button { cm.select(p) } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(p.name).fontWeight(.medium)
+                            if let d = placeDetail(p) { Text(d).font(.caption).foregroundStyle(.secondary) }
+                        }
+                        Spacer()
+                        Image(systemName: "plus.circle.fill").foregroundStyle(Color.accentColor)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+            if !cm.status.isEmpty { Text(cm.status).font(.caption).foregroundStyle(.secondary) }
+            Divider().padding(.vertical, 4)
+            Text(L("Le tue città", "Your cities")).font(.headline)
+            ForEach(Array(m.places.enumerated()), id: \.offset) { (_, p) in
+                HStack {
+                    Button { cm.select(p) } label: {
+                        HStack {
+                            Image(systemName: "checkmark").opacity(p == m.place ? 1 : 0).foregroundStyle(Color.accentColor)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(p.name).fontWeight(p == m.place ? .semibold : .regular)
+                                if let d = placeDetail(p) { Text(d).font(.caption).foregroundStyle(.secondary) }
+                            }
+                            Spacer()
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    Button { cm.remove(p) } label: { Image(systemName: "trash") }
+                        .buttonStyle(.borderless).disabled(m.places.count < 2)
+                        .help(m.places.count < 2 ? L("Deve restare almeno una città", "At least one city must remain") : L("Rimuovi", "Remove"))
+                }
+            }
+        }
+        .padding(16).frame(width: 320)
+    }
+}
+
 @MainActor final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    var cityWindow: NSWindow?
     var item: NSStatusItem!
     let pop = NSPopover()
     var closeTimer: Timer?
@@ -1307,6 +1458,7 @@ struct ContentHeightKey: PreferenceKey {
         Model.shared.onPlaceChange = { [weak self] in self?.updateStatus(); self?.refresh() }
         Model.shared.onAddCity = { [weak self] in self?.changeCity() }
         pop.behavior = .transient
+        pop.appearance = NSAppearance(named: .darkAqua)
         let hc = NSHostingController(rootView: WeatherView())
         hc.sizingOptions = [.preferredContentSize]
         pop.contentViewController = hc
@@ -1324,6 +1476,20 @@ struct ContentHeightKey: PreferenceKey {
         if args.contains("--compare") { Model.shared.mode = 2 }
         if args.contains("--hover") {           // prova: simula il mouse sul grafico, 8 ore avanti
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { Model.shared.hover = Date().addingTimeInterval(8 * 3600) }
+        }
+        CityModel.shared.fillMissing()
+        if args.contains("--cities") {          // prova: apre la finestra delle città
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.changeCity(); CityModel.shared.query = args.first { $0.hasPrefix("--q=") }.map { String($0.dropFirst(4)) } ?? "" }
+        }
+        if args.contains("--notifytest") {      // prova: stampa il permesso e manda una notifica
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                let nc = UNUserNotificationCenter.current()
+                nc.getNotificationSettings { st in
+                    FileHandle.standardError.write("permesso=\(st.authorizationStatus.rawValue) avvisi=\(st.alertSetting.rawValue) stile=\(st.alertStyle.rawValue)\n".data(using: .utf8)!)
+                    let c = UNMutableNotificationContent(); c.title = "MeteoRocicando"; c.body = L("Notifica di prova: se la leggi, gli avvisi funzionano.", "Test notification: if you can read it, alerts work.")
+                    nc.add(UNNotificationRequest(identifier: "prova", content: c, trigger: nil)) { e in FileHandle.standardError.write("invio=\(e.map { $0.localizedDescription } ?? "ok")\n".data(using: .utf8)!) }
+                }
+            }
         }
         if args.contains("--fakerain") {       // prova: pioggia tra 3 e 6 ore da adesso
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
@@ -1359,7 +1525,7 @@ struct ContentHeightKey: PreferenceKey {
         }
     }
 
-    // Icona + temperatura nella barra: colore per freddo/caldo, puntino rosso se c'è un'allerta
+    // Icona + temperatura nella barra: colore per freddo/caldo, simbolo arancione se c'è un avviso
     func updateStatus() {
         let m = Model.shared
         guard let b = item.button, let c = m.current else { return }
@@ -1367,10 +1533,19 @@ struct ContentHeightKey: PreferenceKey {
         let t = Int(c.temp.rounded())
         let color: NSColor = t <= 0 ? .systemCyan : (t >= 30 ? .systemOrange : .labelColor)
         let s = NSMutableAttributedString(string: " \(tt(c.temp))°", attributes: [.foregroundColor: color, .font: NSFont.menuBarFont(ofSize: 0)])
-        let alert = c.code >= 95 || m.days.prefix(2).contains { $0.ice == 2 }
-        if alert { s.append(NSAttributedString(string: " ●", attributes: [.foregroundColor: NSColor.systemRed, .font: NSFont.menuBarFont(ofSize: 0)])) }
+        // Avviso: un simbolo che dice cosa succede (fulmine = temporale, fiocco = rischio ghiaccio)
+        let storm = c.code >= 95, ice = m.days.prefix(2).contains { $0.ice == 2 }
+        for (on, name) in [(storm, "cloud.bolt.fill"), (ice, "snowflake")] where on {
+            let cfg = NSImage.SymbolConfiguration(pointSize: 12, weight: .bold).applying(.init(paletteColors: [.systemOrange]))
+            guard let img = NSImage(systemSymbolName: name, accessibilityDescription: L("Avviso", "Warning"))?.withSymbolConfiguration(cfg) else { continue }
+            img.isTemplate = false
+            let att = NSTextAttachment(); att.image = img
+            att.bounds = CGRect(x: 0, y: -2, width: img.size.width, height: img.size.height)
+            s.append(NSAttributedString(string: "  ")); s.append(NSAttributedString(attachment: att))
+        }
         b.attributedTitle = s
-        b.toolTip = alert ? L("Allerta: temporale o rischio ghiaccio", "Alert: thunderstorm or ice risk") : m.place.name
+        let what = [storm ? L("temporale", "thunderstorm") : nil, ice ? L("rischio ghiaccio", "ice risk") : nil].compactMap { $0 }.joined(separator: L(" e ", " and "))
+        b.toolTip = what.isEmpty ? m.place.name : L("Avviso: ", "Warning: ") + what
     }
 
     // Dopo le 19 (ora della città) avvisa una volta al giorno se domani c'è qualcosa di rilevante
@@ -1395,8 +1570,11 @@ struct ContentHeightKey: PreferenceKey {
         let content = UNMutableNotificationContent()
         content.title = L("Domani a \(m.place.name)", "Tomorrow in \(m.place.name)")
         content.body = parts.joined(separator: " · ")
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "sera-\(key)", content: content, trigger: nil))
-        ud.set(key, forKey: "lastNotice")
+        let req = UNNotificationRequest(identifier: "sera-\(key)", content: content, trigger: nil)
+        UNUserNotificationCenter.current().getNotificationSettings { st in
+            guard st.authorizationStatus == .authorized else { return }      // senza permesso si riprova più tardi
+            UNUserNotificationCenter.current().add(req) { e in if e == nil { UserDefaults.standard.set(key, forKey: "lastNotice") } }
+        }
     }
 
     func buildMenu() -> NSMenu {
@@ -1413,7 +1591,7 @@ struct ContentHeightKey: PreferenceKey {
             sub.addItem(i)
         }
         sub.addItem(.separator())
-        let c = NSMenuItem(title: L("Aggiungi città…", "Add city…"), action: #selector(changeCity), keyEquivalent: ""); c.target = self; sub.addItem(c)
+        let c = NSMenuItem(title: L("Gestisci città…", "Manage cities…"), action: #selector(changeCity), keyEquivalent: ""); c.target = self; sub.addItem(c)
         let loc = NSMenuItem(title: L("Località", "Locations"), action: nil, keyEquivalent: ""); loc.submenu = sub; m.addItem(loc)
         let login = add(L("Avvia al login", "Launch at login"), #selector(toggleLogin))
         let st = SMAppService.mainApp.status
@@ -1472,30 +1650,19 @@ struct ContentHeightKey: PreferenceKey {
     @objc func changeCity() {
         pop.performClose(nil)
         NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.messageText = L("Aggiungi città", "Add city")
-        alert.informativeText = L("Scrivi il nome della città (es. Milano, Roma, Lugano).", "Type the city name (e.g. Milan, Rome, London).")
-        let f = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        alert.accessoryView = f
-        alert.addButton(withTitle: L("Aggiungi", "Add")); alert.addButton(withTitle: L("Annulla", "Cancel"))
-        alert.window.initialFirstResponder = f
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let q = f.stringValue.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty, let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return }
-        Task { @MainActor in
-            let u = URL(string: "https://geocoding-api.open-meteo.com/v1/search?name=\(enc)&count=1&language=\(appLang)&format=json")!
-            if let (d, _) = try? await URLSession.shared.data(from: u),
-               let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-               let r = (j["results"] as? [[String: Any]])?.first,
-               let name = r["name"] as? String, let lat = r["latitude"] as? Double, let lon = r["longitude"] as? Double {
-                let cc = r["country_code"] as? String
-                var area = (cc == "IT" ? r["admin2"] : r["admin1"]) as? String ?? (r["admin1"] as? String)
-                for p in ["Provincia di ", "Provincia del ", "Provincia dell'", "Città metropolitana di ", "Province of ", "Metropolitan City of "] { if area?.hasPrefix(p) == true { area = String(area!.dropFirst(p.count)) } }
-                Model.shared.setPlace(Place(name: name, lat: lat, lon: lon, area: area, cc: cc)); updateStatus(); refresh()
-            } else {
-                let e = NSAlert(); e.messageText = L("Città non trovata", "City not found"); e.informativeText = L("Prova con un altro nome.", "Try another name."); e.runModal()
-            }
+        let cm = CityModel.shared
+        cm.query = ""
+        cm.fillMissing()
+        cm.onChange = { [weak self] in self?.updateStatus(); self?.refresh() }
+        if cityWindow == nil {
+            let w = NSWindow(contentViewController: NSHostingController(rootView: CitiesView()))
+            w.styleMask = [.titled, .closable]
+            w.isReleasedWhenClosed = false
+            cityWindow = w
+            w.center()
         }
+        cityWindow?.title = L("Le tue città", "Your cities")
+        cityWindow?.makeKeyAndOrderFront(nil)
     }
 
     @objc func toggleLogin() {

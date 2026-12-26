@@ -14,14 +14,14 @@ Built for Busto Arsizio (Italy), but you can add any other city from the menu. T
 ## What it does
 
 - **Full or simple view:** a button at the top switches from the full panel to one with current conditions, rain and 5 days (%, mm, frost, low and high).
-- **Menu bar:** icon and current temperature. Cyan below freezing, orange from 30°; a red dot when there is a thunderstorm or an ice risk.
+- **Menu bar:** icon and current temperature. Cyan below freezing, orange from 30°; an orange symbol when needed: a bolt for a thunderstorm, a snowflake for ice risk.
 - **Now:** conditions, feels-like temperature with a comfort label, wind with direction and gusts, humidity, UV, air quality (EAQI, PM2.5), sunrise and sunset with a countdown, the next change in the weather.
 - **Tomorrow morning:** from 2 pm one line sums up 7–9 am the next day (temperature, fog, rain, ice).
-- **Warnings at a glance:** red icons for fog, thunderstorms and freezing rain.
+- **Warnings at a glance:** amber icons for fog, red for thunderstorms and freezing rain.
 - **Rain, pollen, yesterday:** one line says when it rains in the next 24 hours and how much (e.g. "Rain from 19 to 23 · 4.8 mm"); next to the temperature you see how it compares with yesterday at the same hour; when pollen is moderate or higher, a line shows the most present types (Europe only, from Open-Meteo data; the thresholds are approximate).
 - **10-day forecast:** rain, wind with direction, humidity, frost (low ≤ 0°) and ice risk (ground ≤ 0.5° with high humidity or rain), min–max bar, trend arrows, Italian public holidays in blue. The *Columns* button swaps wind, humidity and temperature for gusts, cloud cover and sunshine hours. Click a day for a 6-hour breakdown in the same columns, plus the week number.
-- **Three tabs:** *Next hours* (24/48/72 hours, temperature plus a second chart of your choice: rain % or mm, wind, gusts, humidity, clouds; hover to read values), *Rain radar* (rain over the last 2 hours, zoom from ~600 to ~80 km) and *History* (the forecast against the same day in the previous 5 years).
-- **Multiple cities:** drop-down at the top of the panel, or right-click the icon → Locations.
+- **Three tabs:** *Next hours* (24/48/72 hours, temperature plus a second chart of your choice: rain % or mm, wind, gusts, humidity, clouds; hover to read values; *+ Compare* adds a second chart), *Rain radar* (rain over the last 2 hours, zoom from ~600 to ~80 km) and *History* (the forecast against the same day in the previous 5 years).
+- **Multiple cities:** *Manage cities…* opens a window with search (showing province and country), your list and a trash button.
 - **Evening notification:** after 7 pm, once a day, if tomorrow brings morning fog or ice, frost, heavy rain, strong wind, a thunderstorm or a big temperature swing.
 - **Offline:** without a network it shows the last saved data.
 - **Units:** metric (°C, km/h, mm, km) or imperial (°F, mph, inches, miles). It starts from your Mac's region and you can switch it with a right-click on the icon → Units.
